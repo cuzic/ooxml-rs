@@ -1677,13 +1677,22 @@ references to generated slides.
 Rebuilt outside the loop after m2u3 failed (PR #946). The split uses
 the upstream line estimate only (src/gen-tables.ts:16-171,194-214,
 319-364,408-503) to decide where each cell is cut. Runs, links, line
-breaks (CRLF included), formats and the default black colour come from
-one normalization of the whole table, the same as without `autoPage`.
+breaks (CRLF included) and formats come from one normalization of the
+whole table, the same as without `autoPage`.
 Each page takes slices of the normalized cells. A run cut by a page break
 becomes two runs with the same properties. A table that fits on one
 page therefore plans exactly like the same call without `autoPage`, and
 the model tests pin that. Each page's frame, grid and row heights go
 through the ordinary table normalization with the page's spans.
+As upstream builds each page as its own table, the default black is
+decided per page (src/gen-objects.ts:833-835,982): a page without a
+linked run gets it even when another page has links. Upstream looks for
+`hyperlink` in the page's cell options as well; here only effective run
+links count, as in the ordinary table.
+Added slides join the section a plain `addSlide()` would. If that needs
+a `Default-N` section whose name the loaded deck already uses, the call
+is refused as `slide.addTable` `INVALID_VALUE` (`sectionTitle`) before
+anything is recorded.
 
 Repeated headers consume no estimated height. A final partial column
 cycle consumes no line height. An empty run array counts as one blank
@@ -1696,17 +1705,24 @@ Known differences from upstream:
 
 - Numeric rich-text runs have no estimated lines (src/gen-tables.ts:80),
   but unlike upstream they keep their text and link, with the text
-  before them (or on the cell's first page). Their links are validated, so an unknown slide
-  gives `LinkSlideNotFound` and no output.
+  before them (or on the cell's first page). Their links are
+  validated, so an unknown slide gives `LinkSlideNotFound` and no output.
 - Text keeps its normalized spaces: upstream rebuilds runs word by word
   from trimmed text.
 - A cell with no line on a page (upstream pads it with an empty run) is
   an empty paragraph without runs, so it inherits no cell link.
-- A row that only rowspans cover crashes upstream; here it stays on the
-  current page without height.
-- Refused here: nonboolean switches (`UNSUPPORTED_OPTION`), nonfinite
-  numeric options, fractional or negative header counts, negative or
-  oversized start coordinates, pages whose spans do not close, and
-  expansion beyond the 16 MiB plan budget (`INVALID_VALUE`). The
-  existing table limits apply to the input and each page. An empty
-  first page leaves the slide without a table.
+
+Refused here (`INVALID_VALUE` unless noted; nothing is recorded):
+
+- nonboolean switches (`UNSUPPORTED_OPTION`), nonfinite numeric options,
+  fractional or negative header counts, negative or oversized start
+  coordinates, pages whose spans do not close, and expansion beyond the
+  16 MiB plan budget. The existing table limits apply to the input and
+  each page.
+- two inputs on which upstream v4.0.1 throws: a row that rowspans cover
+  entirely, `[]` (path `rows[N]`; upstream hits an undefined `srcCell`,
+  src/gen-tables.ts:412,470), and a first row whose first line does not
+  fit on the first page (option `autoPage`; upstream then calls
+  `addTable([])`, which throws `Array expected!`,
+  src/gen-objects.ts:746-749). Without `autoPage` both stay ordinary
+  tables.

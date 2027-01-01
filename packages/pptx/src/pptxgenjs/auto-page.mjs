@@ -143,12 +143,18 @@ export function tablePages(rows, input, size) {
   const start = o.autoPageSlideStartY;
   if (start !== undefined) check(start >= 0 && inches(start) <= 2147483647, api, 'autoPageSlideStartY', start);
   // The one normalization of runs, links, line breaks and formats.
-  const trace = [];
+  const trace = o.autoPage ? [] : undefined;
   const table = tableObject(rows, o, size, trace);
   if (!o.autoPage) return [table];
 
   const weight = Math.max(-1, Math.min(1, o.autoPageLineWeight ?? 0));
   const headers = o.autoPageRepeatHeader ? table.rows.slice(0, count) : [];
+  // src/gen-objects.ts:833-835,982: every page is its own addTable, so a
+  // page without links gets the default black even when the table has links.
+  const linkless = page => !page.some(({ cells }) => cells.some(({ paragraphs }) =>
+    paragraphs.some(({ runs }) => runs.some(run => run.link))));
+  const black = page => page.map(row => ({ cells: row.cells.map(cell => ({ ...cell,
+    paragraphs: cell.paragraphs.map(p => ({ ...p, runs: p.runs.map(run => ({ ...run, color: run.color ?? { rgb: '000000' } })) })) })) }));
   const pages = [];
   let page = [];
   let bytes = 0;
@@ -168,8 +174,11 @@ export function tablePages(rows, input, size) {
           ? page.map((_, i) => o.rowH[i] ?? (Number(o.rowH) || 0))
           : o.rowH,
       }, size);
-      part.rows = page;
+      part.rows = linkless(page) ? black(page) : page;
     }
+    // Upstream throws on an empty first page (src/gen-objects.ts:746-749:
+    // addTable([]) is "Array expected!"), so refuse it.
+    check(part || pages.length, api, 'autoPage', true);
     bytes += new TextEncoder().encode(JSON.stringify(part)).length;
     check(bytes <= 16 * 1024 * 1024, api, 'autoPage', true);
     pages.push(part);
@@ -195,7 +204,9 @@ export function tablePages(rows, input, size) {
   let used = 0;
   for (const [r, source] of rows.entries()) {
     const normalized = table.rows[r];
-    if (!source.length) { page.push(normalized); continue; }
+    // Upstream throws on a row that rowspans cover entirely
+    // (src/gen-tables.ts:412,470: srcCell is undefined).
+    check(source.length, api, 'rows[' + r + ']', source);
     const row = source.map(cell => typeof cell === 'object' ? cell : { text: String(cell) });
     used += margins(row, o.margin);
     // src/gen-tables.ts:342-355,416-418; src/core-enums.ts:14.

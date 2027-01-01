@@ -210,7 +210,7 @@ function resolveLayout(info, { masterName, layoutPart }) {
 // match (:694), refused when unknown (upstream only warns, :695) and
 // when it is not the last section (§4b; upstream pushes into any
 // match, :696, and breaks the concatenation invariant).
-function sectionOf(sections, sectionTitle) {
+function sectionOf(sections, sectionTitle, api = 'pres.addSlide') {
   if (sectionTitle === undefined || sectionTitle === '') {
     if (sections.length === 0) return null;
     const last = sections.length - 1;
@@ -218,7 +218,7 @@ function sectionOf(sections, sectionTitle) {
     const n = sections.filter(section => section.type === 'default').length + 1;
     // §4b: a Default-N upstream would create is refused when the deck has that name.
     const title = 'Default-' + n;
-    check(!sections.some(section => section.type === 'existing' && section.title === title), 'pres.addSlide', 'sectionTitle', title);
+    check(!sections.some(section => section.type === 'existing' && section.title === title), api, 'sectionTitle', title);
     sections.push({ title, type: 'default' });
     return { new: last + 1 };
   }
@@ -432,7 +432,7 @@ export function createPptxGenJS(backend, clock = () => new Date()) {
           // slides on the same layout. Resolve the default section before
           // publishing any table, since sectionOf can refuse a collision.
           const addTables = pages => {
-            const section = first + pages.length > slides.length ? sectionOf(sections) : null;
+            const section = first + pages.length > slides.length ? sectionOf(sections, undefined, 'slide.addTable') : null;
             pages.forEach((table, index) => {
               if (first + index === slides.length) {
                 slides.push({

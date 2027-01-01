@@ -2826,3 +2826,61 @@ test('autoPage splits a wrapped run inside a paragraph and keeps its format', as
   assert.deepEqual(last.map(ps => ps.map(p => p.runs.map(r => [r.text, r.b, r.link.slide]))),
     [[[['abcdefg ', true, 2]]], [[['hijklmn', true, 2]]]]);
 });
+
+// PR #948 round 1 M1: src/gen-objects.ts:833-835,982 decide the default
+// black per page, since every page is its own addTable.
+test('autoPage gives the default black to the pages without links', async () => {
+  const rows = [[{ text: 'L', options: { hyperlink: { url: 'https://example.com' } } }], ...[...'ABCDEFG'].map(c => [c])];
+  const colors = async extra => {
+    const { pres, plan } = fixture();
+    pres.addSlide().addTable(rows, { ...pageOpts, ...extra });
+    return (await plan()).slides.map(s => s.objects[0].rows.map(row => row.cells[0].paragraphs[0].runs[0].color?.rgb));
+  };
+  assert.deepEqual(await colors({}), [[undefined, undefined, undefined], ['000000', '000000', '000000'], ['000000', '000000']]);
+  // A repeated linked header makes every page linked.
+  const repeated = await colors({ autoPageRepeatHeader: true });
+  assert.equal(repeated.length, 3);
+  assert.ok(repeated.flat().every(color => color === undefined));
+});
+
+// PR #948 round 1 Q1: both inputs throw in upstream v4.0.1.
+test('autoPage refuses a row only rowspans cover and an empty first page', async () => {
+  const bytes = Uint8Array.of(1, 2, 3);
+  const { pres, plan, calls } = await loaded(deckInfo(), bytes);
+  const slide = pres.addSlide();
+  const spanned = [[{ text: 'A', options: { rowspan: 2 } }], []];
+  assert.throws(() => slide.addTable(spanned, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'rows[1]'));
+  assert.throws(() => slide.addTable([['A']], { autoPage: true, y: 7 }), refusal('INVALID_VALUE', 'slide.addTable', 'autoPage'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual((await plan()).slides.map(s => s.objects), [[]]);
+  assert.deepEqual(calls[0].base, [1, 2, 3]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+  // Without autoPage both stay ordinary tables.
+  slide.addTable(spanned, { h: 1.65 });
+  slide.addTable([['A']], { y: 7 });
+  assert.equal((await plan()).slides[0].objects.length, 2);
+});
+
+// PR #948 round 1 m2: added slides follow the Default-N rule of addSlide().
+test('autoPage slides join the section a plain addSlide would, or refuse before recording', async () => {
+  const rows = [...'ABCDEFG'].map(c => [c]);
+  const { pres, plan } = await loaded();
+  pres.addSlide({ sectionTitle: 'Body' }).addTable(rows, pageOpts);
+  const result = await plan();
+  const reference = await loaded();
+  reference.pres.addSlide({ sectionTitle: 'Body' });
+  reference.pres.addSlide();
+  reference.pres.addSlide();
+  const expected = await reference.plan();
+  assert.deepEqual(result.sections, expected.sections);
+  assert.deepEqual(result.slides.map(s => s.section), expected.slides.map(s => s.section));
+
+  const bytes = Uint8Array.of(1, 2, 3);
+  const taken = await loaded(deckInfo({ sections: [{ name: 'Default-1', slideCount: 1 }, { name: 'Body', slideCount: 2 }] }), bytes);
+  const slide = taken.pres.addSlide({ sectionTitle: 'Body' });
+  const before = await taken.plan();
+  assert.throws(() => slide.addTable(rows, pageOpts), refusal('INVALID_VALUE', 'slide.addTable', 'sectionTitle'));
+  assert.deepEqual(await taken.plan(), before);
+  assert.deepEqual(taken.calls.map(c => c.base), [[1, 2, 3], [1, 2, 3]]);
+  assert.deepEqual([...bytes], [1, 2, 3]);
+});
