@@ -530,3 +530,15 @@ fn a_hyperlink_location_stays_and_print_area_follows() {
     assert!(wb.contains(">Data!$C$5:$D$6<"), "{wb}");
     assert!(wb.contains("_FilterDatabase\" localSheetId=\"0\" hidden=\"1\">Data!$A$1:$B$2<"), "{wb}");
 }
+
+/// `dimension` covers every position of `S ∪ D` that had a cell, not only the cells' new places
+/// (ADR-0041 D3: the Journal grows it by the changed set). The stored `A1` lies about the cell at `B2`;
+/// the move takes it to `A1`, and the emptied `B2` still counts.
+#[test]
+fn the_dimension_grows_over_the_emptied_positions_of_the_block() {
+    let base = p1::book(&[("Data", "<row r='1'><c r='A1'><v>1</v></c></row><row r='2'><c r='B2'><v>2</v></c></row>")], "", "");
+    let xml = text(&base, S1).replace("<sheetData>", r#"<dimension ref="A1"/><sheetData>"#);
+    let base = p1::with_part(&base, S1, &xml);
+    let (out, _) = moved(&base, "B2", -1, -1, false);
+    assert!(text(&out, S1).contains(r#"<dimension ref="A1:B2"/>"#), "{}", text(&out, S1));
+}

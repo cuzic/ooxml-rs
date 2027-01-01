@@ -2,7 +2,7 @@
 mod doc;
 mod plan;
 
-pub use doc::{DocInfo, build, inspect};
+pub use doc::{DocInfo, build, build_media, inspect};
 pub use plan::BuildError;
 
 #[cfg(target_arch = "wasm32")]

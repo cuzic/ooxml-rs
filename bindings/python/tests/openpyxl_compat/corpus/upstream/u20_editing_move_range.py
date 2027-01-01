@@ -5,7 +5,6 @@ import os
 
 OUT = os.environ["OUT"]
 FIXDIR = os.environ["FIXDIR"]
-KNOWN_UNSUPPORTED = "move_range"  # ADR-0039 section 7: P6 is outside M1, move_range is refused
 
 # Adapted: `ws` is a grid (A1:J12) with formulas in G4:H10 made here.
 from openpyxl import Workbook

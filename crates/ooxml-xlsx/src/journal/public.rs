@@ -663,6 +663,15 @@ impl Journal {
         self.style_cells(sheet, &[cell], call)
     }
 
+    // ADR-0041 D3
+
+    /// As `Worksheet::move_range` (0-based `range`): epoch-closing. The sequential call's report is not
+    /// returned. `rows == cols == 0` is validated and leaves no trace.
+    pub fn move_range(&mut self, sheet: SheetRef<'_>, range: CellRange, rows: i32, cols: i32, translate: bool) -> Result<()> {
+        let sheet = self.resolve(sheet)?;
+        self.append(sheet, OpKind::MoveRange { range, rows, cols, translate })
+    }
+
     // ---- private ----
 
     fn structural(&mut self, sheet: SheetRef<'_>, axis: Axis, kind: StepKind, at: u32, count: u32) -> Result<()> {

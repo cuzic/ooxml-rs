@@ -156,6 +156,20 @@ impl Journal {
             Op::Sheet { call, .. } => self.sheet_input_of(call)?,
             Op::Names(call) => self.names_input_of(call)?,
             Op::Table(call) => OpInput { sheet: 0, kind: OpKind::Table(call.clone()) },
+            Op::MoveRange { sheet, first, last, rows, cols, translate } => {
+                let at = |(r, c): &(RowId, ColId)| -> std::result::Result<CellIndex, JournalError> {
+                    Ok(CellIndex { row: row_of(*sheet, *r)?, col: col_of(*sheet, *c)? })
+                };
+                OpInput {
+                    sheet: sheet_of(*sheet)?,
+                    kind: OpKind::MoveRange {
+                        range: crate::CellRange { first: at(first)?, last: at(last)? },
+                        rows: *rows,
+                        cols: *cols,
+                        translate: *translate,
+                    },
+                }
+            }
             Op::Splice { sheet, steps } => self.splice_input(sheet_of(*sheet)?, *sheet, steps)?,
             Op::Barrier {
                 sheet,

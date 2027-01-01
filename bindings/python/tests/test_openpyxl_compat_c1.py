@@ -266,7 +266,7 @@ def test_flags():
 UNSUPPORTED = {
     "Workbook": ["properties", "create_chartsheet", "calculation", "security"],
     "Worksheet": [
-        "move_range", "add_chart",
+        "add_chart",
         "auto_filter", "print_area", "sheet_properties", "protection", "sheet_view", "add_table",
         "sheet_state", "sheet_format", "print_title_rows", "print_title_cols", "tables", "page_margins",
     ],
@@ -416,7 +416,6 @@ def test_layer_refusals_change_nothing():
         lambda: gone["A1"],
         lambda: setattr(ws, "title", "a:b"),
         lambda: wb.create_sheet("a[b"),
-        lambda: ws.move_range,
         lambda: wb.__getitem__("Nope"),
     ]
     for f in attempts:

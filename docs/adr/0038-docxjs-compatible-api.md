@@ -797,3 +797,228 @@ file says `Promise<Uint8Array>`. `test/imports.mts` and `test/imports-node.mts` 
 - **Not done**: the generated option-contract table has no per-option entry for `Packer`, only
   `packerRefusedArgs` (`['prettify', 'overrides']`); the
   browser entry `docxjs.js` is covered by the same Wasm but is not exercised in a browser here.
+
+### M1 unit du4 (run and paragraph formats)
+
+Plan v1 gains the G2 `RunFormat` and `ParagraphFormat` fields that upstream's `TextRun` and `Paragraph`
+write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change).
+
+- **Plan fields**: `rPr` `bCs` `iCs` `caps` `smallCaps` `dstrike` `spacing` (character spacing, signed twips) `kern`
+  (half-points 1..=3276) `szCs` (1..=3276) `vertAlign` (`superscript|subscript`)
+  `lang{val,eastAsia,bidi}` `bdr{val,sz,space,color}` `shd{val,color,fill}`; `pPr` `widowControl` `bidi`
+  `outlineLvl` (0..=9) `pBdr{top,left,bottom,right,between}` `shd` `tabs[{val,pos,leader}]` (`pos` signed
+  twips, at least one stop). `bdr.sz` is 0..=96 (eighth-points), `bdr.space` 0..=31 (points). The plan's
+  `bdr` omitted `sz`, `space`, `color` are written `0`, `0`, `auto`; `shd` omitted `val`, `color`, `fill` are
+  `clear`, `auto`, `auto`.
+- **Refusals**: out-of-range numbers are `ValueOutOfRange` at the field's path (both bounds tested); an
+  empty `tabs`, `pBdr`, `lang`, a bad language tag (letters, digits, hyphen), a bad colour, an unknown
+  enum value and a wrong type are `InvalidPlan`; `pBdr.bar`, `emphasisMark`, `contextualSpacing`, `ind`
+  `start`/`end` are `UnsupportedInUnit`. `tabs` leaves the later-fields list (`border`, `shading` stay: the
+  plan spells them `bdr`, `pBdr`, `shd`).
+- **JS options** (each with an upstream line in `normalize.mjs` and a test): `TextRun` `allCaps` (ignored when
+  `smallCaps` is set, as upstream) `smallCaps` `doubleStrike` `characterSpacing` `kern` (both truthy: 0 is not
+  written) `language{value,eastAsia,bidirectional}` `border` `shading` `superScript` `subScript`
+  `sizeComplexScript`; `Paragraph` `border{top,bottom,left,right,between}` `shading` `tabStops[{type,position,
+  leader}]` `leftTabStop` `rightTabStop` (written right, `tabStops`, left) `outlineLevel` `widowControl`
+  `bidirectional` (with it `alignment` left and right swap, properties.ts:526-528) `thematicBreak` (a `bottom`
+  border `single`, 6, 1, `auto`, in place of `border.bottom`). Enums `BorderStyle`, `ShadingType`,
+  `TabStopType`, `LeaderType` and `TabStopPosition.MAX` (9026) are exported with upstream's values.
+- **Behaviour change**: `size` now also writes `w:szCs` with the same value (run/properties.ts:395-399);
+  `sizeComplexScript: false` or `0` writes none, a value writes that value. Likewise `bold`/`italics` now also
+  write `w:bCs`/`w:iCs` with the same value, `false` included (run/properties.ts:313-323);
+  `boldComplexScript`/`italicsComplexScript` stay outside the contract (`UNSUPPORTED_OPTION`).
+- **Known differences**: a colour given as a ThemeColor object, `superScript` with `subScript` both true (upstream
+  writes two `w:vertAlign`), an empty `language: {}` (upstream writes an empty `w:lang`; here no element) and a
+  fractional `outlineLevel` (upstream writes it as given) are refused or dropped as stated; the omitted border
+  and shading attributes above; the Rust ranges are tighter than upstream's unsigned numbers (`bdr.sz` 96).
+  Also refused (`INVALID_VALUE`, in JS as in Rust): a `kern` that floors to 0 (`0.5`; upstream writes `w:kern 0`) and a
+  `language` tag with other than letters, digits and hyphens (`en_US`). `thematicBreak` together with `border.bottom`
+  checks that `bottom` too, which upstream ignores (safe-side over-rejection).
+- **Open questions** (ooxml-docx has no API; the options are refused with `UNSUPPORTED_OPTION` until it has):
+  `Paragraph.contextualSpacing` (`w:contextualSpacing`) and `indent.start`/`indent.end` (`w:ind/@w:start`, `@w:end`;
+  `ParagraphFormat` only has `indent_left`/`indent_right`). The `VerticalAlign` enum upstream exports is the
+  section/table `w:vAlign`, which has no plan field in M1 yet, so it is not exported.
+
+### M1 unit du5 (blank document styles)
+
+- Plan v1 accepts optional `styles` with `docDefaults {rPr,pPr}`, `replace[]`, `add[]` and
+  `remove[]` (only TOC1–9 displaced by a same-name paragraph). Definitions carry `id`, `type`,
+  `name`, optional `basedOn`, `next`, `link`, `quickFormat`, du1 `rPr` and `pPr`, and factory
+  metadata `uiPriority`, `semiHidden`, `unhideWhenUsed` and `superscript`. G7 reserves ids before
+  resolving references so linked styles can point to one another. Loaded bases refuse styles
+  with `UnsupportedInUnit`. Invalid removals and repeated operations return `InvalidPlan`.
+  Format and G7 errors retain their codes except for duplicate names.
+- JS applies shallow factory overrides from `styles.default`, then paragraph and character
+  definitions in order. After merging, JS omits empty references and self-referential
+  `basedOn`, preserving self-referential `next`. Only final ids participate in name checks. Document size sets the TOC
+  indentation in ten twips per normalized half-point. G7 preserves the blank default flags
+  on Normal, DefaultParagraphFont and TableNormal. The upstream paragraph and character
+  constructors pass only type and styleId as attributes, so a per-style `default` flag is
+  outside the contract, as are table and external styles.
+- Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
+  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
+  without theme metadata. G7 enforces reference existence and kind and marks custom additions
+  as custom styles. Replacing an id with a different kind is refused.
+
+### M1 unit du10 (links, bookmarks, `PAGEREF`, `SEQ`, `features.updateFields`)
+
+**JS.** New classes (all in the generated compatibility table): `ExternalHyperlink` (`children`, `link`),
+`InternalHyperlink` (`children`, `anchor`), `Bookmark` (`id`, `children`), `PageReference(bookmarkId,
+{ hyperlink })`, `SequentialIdentifier(identifier)`; and `Document.features` (`updateFields` only, a
+boolean). They are `Paragraph.children` (and `Bookmark.children`) like a `TextRun`. Refused with
+`UNSUPPORTED_OPTION`: `tooltip` (no ooxml-docx API), `PageReference`'s `useRelativePosition` (`\p`),
+`features.trackRevisions`, and a hyperlink whose children are not exactly one `TextRun` with text (a
+break, a page break, a bookmark, two runs: ooxml-docx writes a hyperlink around the text of one run).
+
+**Plan** (version 1, only added fields): `settings: { updateFields: true }`; inlines
+`{ kind: "hyperlink", url | anchor, inlines: [run] }`, `{ kind: "bookmark", name, inlines }` (nests) and
+`{ kind: "field", field: "pageRef", bookmark, hyperlink? }` / `{ kind: "field", field: "seq", identifier }`.
+`field: "page" | "numPages"` stays `UnsupportedInUnit` until du9. `features.updateFields: false` writes no
+`settings` (upstream writes `w:val="0"`, `settings.ts:353`): a known difference.
+
+**Rust** (`ooxml-docx-wasm`, public API only). Fields use `insert_dirty_field` (G12), so `settings.xml`
+changes only for `settings.updateFields`, which calls `enable_update_fields_on_open` before any edit
+(a base with fields then passes the stale-field gate). A paragraph with a link, field or bookmark is
+built item by item (the whole plan then leaves the batch path). A bookmark is added with `add_bookmark`
+over the text of its inlines when it closes (a nested one waits for the outermost, and all are added in
+plan order, so ids follow plan order as upstream's counter does); fields are added last, each after the run that ends at its text offset. Refusals, with the
+JSON Pointer of the inline: `BookmarkExists` (a name used earlier in the plan, or one the base has;
+compared ignoring case), `UnknownBookmark` (an `anchor` or `PAGEREF` target that does not exist),
+`UnsupportedInUnit` (a hyperlink without exactly one run; a field or link to a later bookmark before the first
+text of a paragraph that also has text, inside a bookmark, or right after a bookmark boundary with more text behind), `InvalidPlan` (both or neither of `url`/`anchor`; a bookmark with no text; bad
+field combinations), plus ooxml-docx's own (`InvalidValue` for a name over 40 characters or not made
+of letters, digits and `_`, a URL without a scheme, a bad `SEQ` identifier; `InsideField` for a
+bookmark around a field).
+
+**Hyperlink style (§4).** A blank base keeps upstream's unstyled link: the `Hyperlink` character style
+that `insert_hyperlink` adds is removed again. A loaded base keeps ooxml-docx's default (the style found
+by name). `TextRun` has no `style` option yet, so a blank-base link cannot be styled until it has.
+
+**Known differences.** (1) A reference to a bookmark in a *later paragraph* is allowed (references
+resolve against the whole plan; links and fields are added after all paragraphs). The limits are
+positional (`UnsupportedInUnit`): a deferred link or field cannot come before the first text of its
+paragraph, inside a bookmark, or right after a bookmark boundary with more text behind it. (2) The `instrText` is `PAGEREF "name"
+\h` and `SEQ "id"` (ooxml-docx quotes the argument) where upstream writes the bare name. (3) A field
+copies the formatting of the run before it (ooxml-docx), where upstream's field runs carry none. (4) An
+external URL is stored whole in the relationship; upstream moves a `#fragment` to `w:anchor`. (5)
+Bookmark names are limited as Word limits them (no leading `_`, 40 characters); upstream writes any
+string. (6) Bookmark ids follow plan order, nested ones included, as upstream's counter does. (7) The
+URL scheme is not restricted (ADR-0011 §4, as upstream's `hyperlink.ts` does no check): `javascript:` and
+`file:` URLs are written as external relationships. Whether to add a deny list is the owner's decision.
+
+**Open questions (ooxml-docx gaps).** (a) `insert_runs` and `insert_hyperlink` refuse any paragraph
+that already holds a field (`check_structure_neighbour`), so a field cannot come first in a paragraph
+with text; (b) a field cannot be added right after a hyperlink (`UnsupportedContext`: the anchor run is
+inside `w:hyperlink`); (c) a hyperlink cannot hold several runs, or a picture; (d) no run `style`. (e) A `Bookmark` around an `ExternalHyperlink` or `InternalHyperlink`
+(at any depth) cannot be written: ooxml-docx refuses to bookmark a run inside `w:hyperlink`
+(`UnsupportedContext`). JS refuses it at construction (`UNSUPPORTED_OPTION`, `children[i]`).
+
+**Error codes.** `UnknownBookmark`, `BookmarkExists`, `AmbiguousStyle` (a Hyperlink or Default Paragraph
+Font style that is ambiguous or of the wrong type in the base) and `UnsupportedContext` reach JS as
+`UNKNOWN_BOOKMARK`, `BOOKMARK_EXISTS`, `STYLE_AMBIGUOUS`, `UNSUPPORTED_CONTEXT`. Codes shared with older
+units (`UnsupportedInUnit`, `InvalidValue`, `UnknownStyle`, ...) keep their Rust names for existing callers;
+unifying them is a du-wide decision.
+
+### M1 unit du12 (TableOfContents)
+
+- A section block with `kind: "toc"` carries `alias`, `switches` (the 16
+  field-instruction options under their JS names, including `headingStyleRange`
+  as a string and `stylesWithLevels` as ordered `{styleName, level}` pairs),
+  optional `beginDirty` and `tabLeader` (default dot). JS exports
+  `TableOfContents`, `StyleLevel` and `LeaderType`. Custom `contentChildren`
+  are outside M1 (`UNSUPPORTED_OPTION`). Invalid JS values give `INVALID_VALUE`.
+- `fill: "fromHeadings"` on blank runs G10 after the paragraph batch.
+  A loaded plan uses `"empty"` to protect the base's headings. Supplying
+  `cachedEntries` selects `"cached"` in either mode, with title, level and
+  optional page and href. An empty `cachedEntries` array counts as absent, as
+  upstream (`table-of-contents.ts:123`), so it fills from headings. The public
+  load entry follows in du13.
+- Bad ranges, types and inconsistent fill/cache/base combinations give
+  `InvalidPlan`, unknown keys give `UnsupportedInUnit`, and invalid XML gives
+  `InvalidXmlChar`. G10 errors point to the block, including `InvalidValue`
+  for unsafe arguments, levels or bookmark names, `UnknownStyle`,
+  `AmbiguousStyle` and `StaleFieldRisk` for a clean field without opt-in.
+- JS passes the supplied style name verbatim for `\t`. G10 uses that same
+  value as a style id for cached overrides, so a display name differing from
+  its id can fail there. Undefined IndexLink is omitted. A TOC-only section
+  or multiple consecutive TOCs at the end get one extra empty paragraph
+  because G10 requires a body paragraph as anchor and cannot anchor on an SDT.
+
+Known differences from upstream (du12):
+
+- **`_Toc` numbering across several TOCs**: upstream numbers the union of all
+  TOCs' headings in body order (`heading-entries.ts:540-546`). G10 inserts one
+  TOC at a time, so a document with `[TOC {headingStyleRange:'2-2'}, TOC, H1, H2]`
+  gets H2=`_Toc1`, H1=`_Toc2`. Links stay correct (existing bookmarks are
+  reused). Fixing it needs a batch-insert API in ooxml-docx, which is not part of M1.
+- **Refused at construction** (upstream writes them): `beginDirty: false` (a clean
+  field needs `settings.updateFields`, which M1 cannot pass), and any quoted
+  field argument or `StyleLevel.styleName` that is blank or contains `"`, a curly
+  quote, `\` or a control character (G10 cannot quote it).
+- `cachedEntries[].href` is read only when `hyperlink` is on (as upstream); a name
+  outside the ADR-0011 bookmark syntax is refused then. Not rejectable in JS:
+  a `StyleLevel.styleName` that is not a style name or id in the base document
+  (`UnknownStyle`/`AmbiguousStyle` at Packer time).
+
+### M1 unit du6 (numbering)
+
+- Plan v1 accepts `abstractNums[{ref, levels}]`, `nums[{abstract, startOverrides}]` and
+  `pPr.numbering{num, ilvl}`. Each level has `ilvl, fmt, text, start, jc` and optional
+  `pPr, rPr` using the same formats as paragraphs and runs. Indices are zero-based.
+  G6 allocates package ids in plan order. Each override is a pair of level and start.
+- JS resolves references when constructing the document. Explicit instances ignore restart.
+  An implicit restart changes the current list for that reference alone. Every new instance
+  overrides every configured level, including default starts of 1. Explicit style and heading
+  precede implicit ListParagraph, which custom numbering suppresses.
+- `UNKNOWN_NUMBERING` reports a missing reference. Duplicate references or levels, absent
+  levels and out-of-range starts give `INVALID_VALUE`. The built-in reference
+  `default-bullet-numbering` is reserved. Inline definitions, simultaneous bullet and numbering,
+  and LevelFormat.CUSTOM give `UNSUPPORTED_OPTION`. Rust reports `InvalidPlan` for dangling indices
+  or duplicate references, `ValueOutOfRange` for integer bounds, `UnsupportedInUnit` for nested
+  numbering in a level, and forwards G6 validation errors at the levels or overrides array.
+- Marker alignment accepts every AlignmentType. CENTER maps to center, END and RIGHT to
+  right, and all others to left. JS ignores marker run highlight while retaining TextRun
+  highlight. Direct plans reject other level jc values with InvalidPlan and marker
+  rPr.highlight with UnsupportedInUnit.
+- Known differences. Only a bullet paragraph requests the nine-level default in the plan.
+  The committed blank already has this list with a single level-zero override. Rust reuses it
+  on an exact match. The unused original stays in the blank even without bullets because G6
+  cannot delete definitions. Loaded bases always get fresh ids. For missing format or text,
+  G6 writes decimal or empty text explicitly. Starts are limited to
+  0 through 2147483647. Levels are 0 through 8 in JS and Rust; upstream throws only above 9,
+  so level 9 (writable upstream, Word's tenth level) is refused (`INVALID_VALUE`).
+  Numbered paragraphs ride the dg15 batch (`NewParagraph.list`): one re-index for any number of
+  them (3000 numbered paragraphs, see the PR for timings). A base the batch cannot place into
+  appends one at a time. `numbering: false` (upstream writes numId 0) and an object as
+  `numbering.reference` give `UNSUPPORTED_OPTION`. `numbering` and `bullet` are not paragraph
+  style options (`UNSUPPORTED_OPTION` under `styles`). An explicit reference to
+  `default-bullet-numbering` works with or without a `bullet` paragraph.
+
+### M1 unit du8 (ImageRun)
+
+- **Plan**: `media: [{ "len": n }]` (optional) lists the byte lengths; the bytes cross in one buffer, back to back, as the
+  third argument of the Wasm `build(base, plan, media)` (Rust: `build_media`). Inline `{ "kind": "image", "media", "type":
+  "png"|"jpg"|"gif"|"bmp", "cx", "cy" (EMU), "rotation"? (60,000ths), "flipH"?, "flipV"?, "alt"?: { name, description, title } }`.
+  One `ImageRun` used twice is one media entry; ooxml-docx also reuses a part with equal bytes.
+- **JS** (`new ImageRun({ type?, data, transformation: { width, height, rotation, flip }, altText })`): px → EMU
+  `Math.round(px * 9525)`, degrees → `Math.round(deg * 60000)` (image-run.ts:68-82). `data` is `Uint8Array`/`Buffer`/`ArrayBuffer` or a base64
+  string or data URI, copied at the constructor; a missing `type` is read from the signature (image-data.ts). Refused with
+  `UNSUPPORTED_OPTION`: `floating`, `outline`, `solidFill`, `crop`, `locks`, `run`, `insertion`, `deletion`, `link`, `decorative`,
+  `type: "svg"`, `transformation.offset`, `altText.id`.
+- **Rust refusals**: `MediaKindMismatch` (`…/type`), `DanglingReference` (`…/media`), `PlanTooLarge` (`/media`, 64 MiB in total,
+  provisional), `ValueOutOfRange` (`cx`, `cy`, `rotation`, a media `len`), `InvalidPlan` (`/media` when the lengths do not add up
+  to the buffer), `UnsupportedInUnit` (any other key, e.g. `floating`, `alt/id`), `UnsupportedImage` (bytes ooxml-docx cannot read).
+- **Name and title** (dg14's `ImageOptions::{name, title}`): `alt.name` and `alt.title` reach `wp:docPr`; with no `alt.name` the name
+  is empty, as upstream's. Rust passes `name: Some("")`.
+- **Integration with du10/du12/du6**: an image is an `Item::Image` of du10's item-by-item path, so a paragraph holding one is built like one
+  with a hyperlink (the whole plan then takes the one-by-one loop), before du12's TOC insertion and after du6's `numPr`. An image has no text, so a field or a link to a
+  later bookmark at the same text offset goes after the images that precede it in the plan (after `text, image`, the item comes
+  after the image).
+- **Known differences** (PR #941 round 2): `UnsupportedInUnit` for an image right after a field or a link to a later bookmark with
+  no text between (`text, field, image`; `text, field, text, image` is written), and for an image at the start or end of a bookmark or
+  alone in one (a bookmark is a text range; upstream writes these).
+- **Known differences** (PR #941 round 3): `UnsupportedContext` for a field after a link to a later bookmark even with images around it
+  (`text, image, link, field, text, image`), as for `text, link, field, text`; upstream writes these.
+- **Known differences**: `docPr/@id` is allocated
+  by Rust in plan order. Images in table cells, headers/footers and footnotes wait for those containers' units.

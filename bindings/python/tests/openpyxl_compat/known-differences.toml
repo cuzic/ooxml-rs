@@ -600,3 +600,94 @@ upstream = "styles/fills.py"
 "cached|Sheet|cf|C2:C10" = [["cellIs", 3, "lessThan", ["C$1"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
 "cached|Sheet|cf|D2:D10" = [["cellIs", 4, "between", ["1", "5"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]]]
 "cached|Sheet|cf|E1:E10" = [["expression", 5, { "$null" = true }, ["ISBLANK(E1)"], true, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [{ "$null" = true }, [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], { "$null" = true }, { "$null" = true }]], ["expression", 6, { "$null" = true }, ["E1=0"], false, { "$null" = true }, { "$null" = true }, { "$null" = true }, false, false, true, { "$null" = true }, false, [[{ "$null" = true }, { "$null" = true }, false, false, { "$null" = true }, false, { "$null" = true }], [{ "$null" = true }, "rgb:00EE1111", "rgb:00EE1111"], [{ "$null" = true }, { "$null" = true }, { "$null" = true }, { "$null" = true }], { "$null" = true }]]]
+
+[[difference]]
+case = "c115_move_hyperlink_note"
+reason = "a hyperlink on a moved cell moves with it (ADR-0041 section 1.2); upstream's saved file keeps the link on the source cell and writes its target there as the cell value (ADR-0041 Context 3, ADR-0039 M3 H)"
+upstream = "cell/cell.py L243"
+
+[difference.expect]
+"record|1|link" = [["B2", { "$null" = true }], ["C4", "https://example.com/m"]]
+"formulas|Sheet|cells|B2|dt" = "<absent>"
+"formulas|Sheet|cells|B2|nf" = "<absent>"
+"formulas|Sheet|cells|B2|v" = "<absent>"
+"cached|Sheet|cells|B2|dt" = "<absent>"
+"cached|Sheet|cells|B2|nf" = "<absent>"
+"cached|Sheet|cells|B2|v" = "<absent>"
+
+[[difference]]
+case = "c116_move_translate_absolute"
+reason = "translate=True with an absolute reference into the source range: the reference follows the moved cell (as Excel's cut); upstream's Translator keeps it (ADR-0041 section 4)"
+upstream = "formula/translate.py (translate_formula keeps absolute references)"
+
+[difference.expect]
+"record|0|moved" = [5, "=$B$3+B3"]
+"formulas|Sheet|cells|C3|v" = "=$B$3+B3"
+
+[[difference]]
+case = "c117_move_other_sheet"
+reason = "a formula on another sheet and a defined name that refer to the moved cells follow them (ADR-0041 section 2, owner decision 2026-12-30); upstream rewrites nothing"
+upstream = "worksheet/worksheet.py L771-816"
+
+[difference.expect]
+"formulas|Other|cells|A1|v" = "=Data!C5+Data!D6"
+"formulas|names" = ["blk=Data!$C$5:$D$6"]
+"formulas|names_full" = ["blk=Data!$C$5:$D$6|None|False"]
+"cached|names" = ["blk=Data!$C$5:$D$6"]
+"cached|names_full" = ["blk=Data!$C$5:$D$6|None|False"]
+
+[[difference]]
+case = "c118_move_overwritten_ref"
+reason = "a reference to a cell the move overwrites becomes #REF! and a reference to a moved cell follows it (ADR-0041 section 2.1 rules X and F); upstream leaves both"
+upstream = "worksheet/worksheet.py L771-816"
+
+[difference.expect]
+"formulas|Sheet|cells|E1|v" = "=#REF!"
+"formulas|Sheet|cells|F1|v" = "=C1"
+
+[[difference]]
+case = "c119_move_refusals"
+reason = "a move that meets a merged range, an array formula, a partial reference (rule E) or an implicit-intersection reference (rule I) is refused (RefusedError, nothing changed), as is a destination off the sheet and a translated reference leaving the sheet at the bottom (ADR-0041 sections 1.4, 4); upstream moves (or writes an invalid cell, or raises ValueError for a negative row)"
+upstream = "worksheet/worksheet.py L771-816; formula/translate.py"
+
+[difference.expect]
+"record|0|merge" = "refused"
+"record|1|array" = "refused"
+"record|2|partial" = "refused"
+"record|3|implicit" = "refused"
+"record|4|off the sheet" = "refused"
+"record|6|translate below" = "refused"
+
+[[difference]]
+case = "c121_move_unsaved_note"
+reason = "a note added since the last save makes every move on that sheet refuse (RefusedError PartNotEditable, nothing changed: the comments part is new and cannot be edited in place); upstream moves (ADR-0041 section 1.2, ADR-0039 section 10)"
+upstream = "worksheet/worksheet.py L771-816"
+
+[difference.expect]
+"record|0|move" = "refused"
+"formulas|Sheet|cells|A1|dt" = "n"
+"formulas|Sheet|cells|A1|nf" = "General"
+"formulas|Sheet|cells|A1|v" = 1
+"formulas|Sheet|cells|A3|dt" = "<absent>"
+"formulas|Sheet|cells|A3|nf" = "<absent>"
+"formulas|Sheet|cells|A3|v" = "<absent>"
+"cached|Sheet|cells|A1|dt" = "n"
+"cached|Sheet|cells|A1|nf" = "General"
+"cached|Sheet|cells|A1|v" = 1
+"cached|Sheet|cells|A3|dt" = "<absent>"
+"cached|Sheet|cells|A3|nf" = "<absent>"
+"cached|Sheet|cells|A3|v" = "<absent>"
+
+[[difference]]
+case = "c122_move_translate_mixed_sign"
+reason = "translate=True with offsets of mixed sign and a reference that leaves the sheet above or left is a RefusedError (kind OffSheet; the reason carries no direction); upstream raises TranslatorError (ADR-0041 section 4)"
+upstream = "formula/translate.py L72-87"
+
+[difference.expect]
+"record|0|mixed" = "refused"
+"formulas|Sheet|cells|B2|dt" = "f"
+"formulas|Sheet|cells|B2|nf" = "General"
+"formulas|Sheet|cells|B2|v" = "=A1"
+"formulas|Sheet|cells|C1|dt" = "<absent>"
+"formulas|Sheet|cells|C1|nf" = "<absent>"
+"formulas|Sheet|cells|C1|v" = "<absent>"

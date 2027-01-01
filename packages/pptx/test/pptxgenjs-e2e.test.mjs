@@ -584,6 +584,10 @@ test('addImage sizing, rounding and svg read back through python-pptx', async ()
   // The image is 2 x 1 inch; cover into 1 x 1 inch crops 25% from each side.
   slide.addImage({ data: png, objectName: 'cover', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'cover', w: 1, h: 1 } });
   slide.addImage({ data: png, objectName: 'crop', x: 1, y: 1, w: 2, h: 1, sizing: { type: 'crop', x: 0.5, y: 0.25, w: 1, h: 0.5 }, rounding: true });
+  slide.addImage({ data: png, objectName: 'wide', w: 2, h: 1, sizing: { type: 'contain', w: 4, h: 1 } });
+  for (const type of ['contain', 'cover', 'crop']) {
+    slide.addImage({ data: png, objectName: 'large-' + type, w: 2, h: 1, sizing: { type, w: 3, h: 2 } });
+  }
   slide.addImage({ data: svg, objectName: 'vector', x: 4, y: 1, w: 2, h: 1, rounding: true });
   const parts = zipParts(await deck.write({ outputType: 'uint8array' }));
   const xml = parts.get('ppt/slides/slide1.xml').toString();
@@ -601,6 +605,10 @@ test('addImage sizing, rounding and svg read back through python-pptx', async ()
     const pic = (name) => read[0].find(p => p.name === name);
     assert.deepEqual([pic('cover').crop, pic('cover').prst, pic('cover').size], [[0.25, 0, 0.25, 0], 'rect', [914400, 914400]]);
     assert.deepEqual([pic('crop').crop, pic('crop').prst, pic('crop').size], [[0.25, 0.25, 0.25, 0.25], 'ellipse', [914400, 457200]]);
+    assert.deepEqual(pic('wide').crop, [-0.5, 0, -0.5, 0]);
+    assert.deepEqual(pic('large-contain').crop, [0, -0.16667, 0, -0.16667]);
+    assert.deepEqual(pic('large-cover').crop, [0.125, 0, 0.125, 0]);
+    assert.deepEqual(pic('large-crop').crop, [0, 0, -0.5, -1]);
     assert.deepEqual([pic('vector').prst, pic('vector').svg, pic('vector').image], ['ellipse', 1, 'image/png']);
   } finally {
     await rm(dir, { recursive: true, force: true });

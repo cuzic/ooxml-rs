@@ -159,21 +159,22 @@ impl ChildOf<TocProperties> for SdtAlias {}
 impl ChildOf<TocProperties> for SdtContentDocPartObject {}
 
 impl Document {
-    fn toc_style<'a>(&'a self, overrides: &'a [(String, u8)], level: u8) -> Result<&'a str> {
+    /// The entry style of a level: the override, a style named `toc N`, else the id `TOC{N}` (docx `entryStyleOf`).
+    fn toc_style(&self, overrides: &[(String, u8)], level: u8) -> Result<String> {
         let id = if let Some((name, _)) = overrides.iter().find(|(_, n)| *n == level) {
-            name.as_str()
+            name.clone()
         } else {
             let name = format!("toc {level}");
             match self.style_ids_by_name(&name).as_slice() {
-                [] => return Err(Error::UnknownStyle { id: name, latent_only: false }),
-                [id] => *id,
+                [] => format!("TOC{level}"),
+                [id] => (*id).to_owned(),
                 _ => return Err(Error::AmbiguousStyle { id: name }),
             }
         };
         if id.is_empty() {
             return Err(Error::InvalidValue { what: "style id", value: String::new() });
         }
-        self.resolve_style(id, StyleKind::Paragraph)?;
+        self.resolve_style(&id, StyleKind::Paragraph)?;
         Ok(id)
     }
 
@@ -221,7 +222,7 @@ impl Document {
         };
         // For headings, the style switch selects inputs only (heading-entries.ts:427-431).
         let overrides = if from_headings { &[][..] } else { spec.switches.styles_with_levels.as_slice() };
-        let mut styles = [None; 9];
+        let mut styles: [Option<String>; 9] = Default::default();
         for entry in entries {
             check_level(entry.level)?;
             map_text(&entry.title)?;
@@ -261,7 +262,7 @@ impl Document {
             let mut p = content.insert::<Paragraph>()?;
             let entry = entries.get(i);
             if let Some(e) = entry {
-                let id = styles[usize::from(e.level - 1)].expect("validated level");
+                let id = styles[usize::from(e.level - 1)].as_deref().expect("validated level");
                 properties(&mut p, id, e.level, spec.tab_leader, width)?;
             }
             if i == 0 {

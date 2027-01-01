@@ -19,6 +19,7 @@ serde_path_to_error = "0.1"
 sha2 = "0.11"
 
 [dev-dependencies]
+ooxml-docx = { path = "../ooxml-docx", features = ["work-counter"] }
 # plan.schema.json is generated from the plan types in a test (not shipped in the Wasm).
 schemars = "1"
 zip = { workspace = true }
