@@ -2168,3 +2168,18 @@ asks for output ours does not write), nothing recorded. The TypeScript type is `
 
 **Result** (2027-01-01): `demo_table` 32 of 39 (was 16), `demo_master` 3 of 6; M1 10 of 10, all slides
 45 of 81; M1 cases compared 343 of 354, expected refusals 489 of 489.
+
+### M2 z-order unit (2027-01-01)
+
+`demo_table` 9, 9.1 and 9.2 (triage above): upstream writes a slide's objects in call order
+(`src/gen-xml.ts:106`), the slots a `defineSlideMaster` slide leaves empty after them (`src/pptxgen.ts:495-498`)
+and the slide number last. Ours cloned the layout's placeholders at `add_slide`, so a filled placeholder
+stayed behind every object added before it. Now, on a slide whose layout the plan defines (`layout.defined`),
+the wasm builder brings each object that fills a placeholder to the front when it applies it, with the new
+`ShapeMut::bring_to_front` (ADR-0012 note "ADR-0037 M2 z-order unit"); later objects are appended after it,
+so the slide keeps call order. Empty slots are plan objects at the end (note "M2 setup unit"), so they also
+follow upstream. Plan format and JS are unchanged. Slides on a loaded deck's layout keep the clone order:
+upstream has no counterpart for them, and `addText(…, { placeholder })` there keeps its earlier output.
+
+**Result** (2027-01-01): `demo_table` 35 of 39 (was 32), `demo_master` 3 of 6; M1 10 of 10, all slides
+48 of 81; M1 cases compared 343 of 354, expected refusals 489 of 489.

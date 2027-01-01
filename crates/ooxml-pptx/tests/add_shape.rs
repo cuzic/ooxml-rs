@@ -388,3 +388,84 @@ fn shape_edits_are_local_to_the_slide() {
     after.remove(FIRST_SLIDE).unwrap();
     assert_eq!(before, after);
 }
+
+fn ids(deck: &mut Presentation) -> Vec<u32> {
+    deck.slide(0).unwrap().shapes().iter().map(|s| s.id().unwrap()).collect()
+}
+
+/// The `<p:sp>` element whose `cNvPr@id` is `id`.
+fn sp_of(xml: &str, id: u32) -> &str {
+    let at = xml.find(&format!(r#"<p:cNvPr id="{id}""#)).unwrap();
+    let start = xml[..at].rfind("<p:sp>").unwrap();
+    &xml[start..at + xml[at..].find("</p:sp>").unwrap() + "</p:sp>".len()]
+}
+
+#[test]
+fn bring_to_front_moves_the_shape_bytes_after_every_other_shape() {
+    let mut deck = Presentation::from_bytes(fixture("poi/sample.pptx")).unwrap();
+    for preset in [ShapeTypeValues::Rectangle, ShapeTypeValues::Ellipse] {
+        deck.slide_mut(0).unwrap().add_shape(RECT, preset).unwrap();
+    }
+    let before_ids = ids(&mut deck);
+    let first = before_ids[0];
+    let xml = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    let moved = sp_of(&xml, first).to_owned();
+
+    deck.slide_mut(0).unwrap().shape_mut_by_id(first).unwrap().bring_to_front().unwrap();
+    let mut expected = before_ids[1..].to_vec();
+    expected.push(first);
+    assert_eq!(ids(&mut deck), expected);
+    // The shape's bytes move verbatim; nothing else in the slide changes.
+    let after = part(&deck.to_bytes().unwrap(), FIRST_SLIDE);
+    assert_eq!(after.replacen(&moved, "", 1), xml.replacen(&moved, "", 1));
+    let last = *before_ids.last().unwrap();
+    assert!(after.find(&moved).unwrap() > after.find(sp_of(&after, last)).unwrap());
+
+    // Already in front: nothing changes.
+    let bytes = deck.to_bytes().unwrap();
+    deck.slide_mut(0).unwrap().shape_mut_by_id(first).unwrap().bring_to_front().unwrap();
+    assert_eq!(deck.to_bytes().unwrap(), bytes);
+
+    // The handle follows the shape to its new position.
+    let second = expected[0];
+    let mut slide = deck.slide_mut(0).unwrap();
+    let mut shape = slide.shape_mut_by_id(second).unwrap();
+    shape.bring_to_front().unwrap();
+    shape.set_name("Front").unwrap();
+    drop(slide);
+    let slide = deck.slide(0).unwrap();
+    let shapes = slide.shapes();
+    let front = shapes.last().unwrap();
+    assert_eq!((front.id().unwrap(), front.name().unwrap()), (second, "Front"));
+}
+
+#[test]
+fn bring_to_front_refusals_leave_the_package_unchanged() {
+    // A group member.
+    let group = r#"<p:grpSp><p:nvGrpSpPr><p:cNvPr id="91" name="G"/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#;
+    let mut p = synthetic(&format!("{group}{}</p:grpSp>{}", member_with_effects(92, ""), member_with_effects(93, "")));
+    let before = p.to_bytes().unwrap();
+    assert_matches!(
+        p.slide_mut(0).unwrap().shape_mut_by_id(92).unwrap().bring_to_front(),
+        Err(Error::UnsupportedContent(_))
+    );
+    assert_eq!(p.to_bytes().unwrap(), before);
+
+    // A trailing AlternateContent whose Fallback holds a shape and an
+    // extLst: the ranked append would leave that shape above the moved one.
+    let mut pkg = Package::from_bytes(fixture("open-xml-sdk/Of16-01.pptx")).unwrap();
+    let xml = String::from_utf8(pkg.read_part(FIRST_SLIDE).unwrap()).unwrap();
+    let patched = xml
+        .replace(
+            "</mc:Fallback></mc:AlternateContent></p:spTree>",
+            "<p:extLst/></mc:Fallback></mc:AlternateContent></p:spTree>",
+        )
+        .replacen("</p:grpSpPr>", &format!("</p:grpSpPr>{}", member_with_effects(95, "")), 1);
+    assert_ne!(patched, xml);
+    pkg.set_part(FIRST_SLIDE, patched.into_bytes()).unwrap();
+    let input = pkg.to_bytes().unwrap();
+    let mut deck = Presentation::from_bytes(input.clone()).unwrap();
+    let result = deck.slide_mut(0).unwrap().shape_mut_by_id(95).unwrap().bring_to_front();
+    assert_matches!(result, Err(Error::Core(ooxml_core::Error::UnresolvedSibling(_))));
+    assert_eq!(deck.to_bytes().unwrap(), unchanged(&input));
+}

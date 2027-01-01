@@ -177,3 +177,49 @@ impl ShapeMut<'_> {
         Ok(())
     }
 }
+
+impl ShapeMut<'_> {
+    /// Moves this shape to the front of the z-order: after every other
+    /// shape of its `p:spTree`, where [`SlideMut::add_shape`] puts a new
+    /// shape (ADR-0012 §4.5). The shape's bytes move unchanged; its id,
+    /// name and references stay. A shape already in front is left as is.
+    ///
+    /// Errors (nothing changes): [`Error::UnsupportedContent`] for a shape
+    /// inside a group; `UnresolvedSibling` when an `mc:AlternateContent`
+    /// holding a shape would still follow it (its branches draw above).
+    pub fn bring_to_front(&mut self) -> Result<()> {
+        let [csld, tree, index] = self.path[..] else {
+            return Err(Error::UnsupportedContent("z-order of a shape inside a group".into()));
+        };
+        let later = |doc: &XmlDocument, index: usize| {
+            node_at(doc.root(), &[csld, tree]).expect("shape tree exists").children()[index + 1..]
+                .iter()
+                .filter_map(|item| item.as_element())
+                .any(has_shape)
+        };
+        if !later(&self.doc, index) {
+            return Ok(());
+        }
+        let mut staged = self.doc.clone();
+        macro_rules! move_as {
+            ($($t:ty),*) => {{
+                let node = node_at(staged.root(), &self.path).expect("checked in shape_mut");
+                $(if node.is(<$t>::QNAME) {
+                    let source = ooxml_core::Lens::<$t>::at(staged.root(), &self.path)?.move_source();
+                    let mut parent = staged.lens_mut_at::<pml::ShapeTree>(&[csld, tree])?;
+                    let moved = parent.move_in::<$t>(&source)?;
+                    moved.path()[2]
+                } else)* {
+                    return Err(Error::UnsupportedContent(format!("z-order of {}", node.name().display())));
+                }
+            }};
+        }
+        let index = move_as!(pml::Shape, pml::Picture, pml::GraphicFrame, pml::GroupShape, pml::ConnectionShape, pml::ContentPart);
+        if later(&staged, index) {
+            return Err(ooxml_core::Error::UnresolvedSibling(pml::ShapeTree::QNAME).into());
+        }
+        *self.doc = staged;
+        self.path[2] = index;
+        Ok(())
+    }
+}

@@ -1159,6 +1159,29 @@ fn defined_layout_and_refusals() {
     assert_eq!(inspect(&bytes).unwrap().masters[0].layouts.len(), 12);
 }
 
+// PptxGenJS writes a defineSlideMaster slide's objects in call order (src/gen-xml.ts:106); add_slide
+// clones the layout's placeholders first, so a filled one moves to the front when applied. A loaded
+// layout's placeholders keep the clone order.
+#[test]
+fn defined_layout_placeholders_in_call_order() {
+    let mut p = ph(6, json!({"name":"foot"}));
+    p["layouts"] = json!([{"name":"Custom","objects":[],"placeholders":[
+        {"name":"topic","kind":"title","rect":{"x":0,"y":0,"cx":100,"cy":200}},
+        {"name":"foot","kind":"body","rect":{"x":0,"y":300,"cx":100,"cy":200}}]}]);
+    p["slides"][0]["layout"] = json!({"defined":0});
+    let filled = p["slides"][0]["objects"][0].take();
+    p["slides"][0]["objects"] = json!([shape(), filled]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slides/slide1.xml");
+    let at = |token: &str| xml.find(token).unwrap_or_else(|| panic!("{token}: {xml}"));
+    assert!(at("type=\"title\"") < at(">Hello<") && at(">Hello<") < at(">A title<"), "{xml}");
+
+    let mut p = ph(1, json!({"type":"title"}));
+    let filled = p["slides"][0]["objects"][0].take();
+    p["slides"][0]["objects"] = json!([shape(), filled]);
+    let xml = slide_xml(&build(Some(&BASE), &p.to_string(), None).unwrap(), "ppt/slides/slide1.xml");
+    assert!(xml.find(">A title<").unwrap() < xml.find(">Hello<").unwrap(), "{xml}");
+}
+
 // PptxGenJS placeholder style options: the prompt is written with the given
 // paragraph and run format (src/gen-xml.ts:1174 also puts it in lstStyle; ours does not).
 #[test]

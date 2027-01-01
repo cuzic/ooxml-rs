@@ -982,3 +982,15 @@ edge on its origin; see the ADR-0013 post-acceptance note.)
   100–400000, XML-safe typeface). PptxGenJS 4.0.1 writes `buSzPct 100000` and
   `buFont +mj-lt` on every numbered bullet (`src/gen-xml.ts:894`). Patterns and
   literals of the variant must name the new fields (or use `..`).
+
+### Post-acceptance note — ADR-0037 M2 z-order unit (2027-01-01)
+
+- `ShapeMut::bring_to_front()` is new public API: it moves a shape that is a direct child of
+  `p:spTree` after every other shape there, the position §4.5 gives a new shape (top of
+  z-order). The element's bytes move unchanged (the core's same-part move, ADR-0002 note
+  "same-part move"); its id, name and references stay, and the `ShapeMut` follows it. A shape
+  already in front is left as is. Refusals, with nothing changed: a shape inside a group is
+  `UnsupportedContent`, and a move that would leave an `mc:AlternateContent` holding a shape
+  after it is `Core(UnresolvedSibling)` (the same rule as `add_shape`). PptxGenJS's facade uses
+  it to keep a slide's objects in call order when they fill placeholders `add_slide` cloned
+  first (ADR-0037 note "M2 z-order unit").
