@@ -309,6 +309,11 @@ test('dump.py compares table merges on the demo_table output', { skip: !process.
     for (const lib of ['upstream', 'ours']) {
       execFileSync(process.execPath, [join(here, 'run-demo.mjs'), lib, 'demo_table', join(dir, `${lib}.pptx`), join(dir, `${lib}.json`)]);
     }
+    // Issue #955: EX-3's `newAutoPagedSlides.forEach` runs on both sides, a refused slide's stand-in included.
+    for (const lib of ['upstream', 'ours']) {
+      const record = JSON.parse(readFileSync(join(dir, `${lib}.json`), 'utf8'));
+      assert.deepEqual(record.module_.refusals.filter(r => r.phase === 'exception'), []);
+    }
     const zip = await JSZip.loadAsync(readFileSync(join(dir, 'ours.pptx')));
     let edited = 0;
     for (const name of Object.keys(zip.files).filter(n => /^ppt\/slides\/slide\d+\.xml$/.test(n))) {
@@ -327,6 +332,48 @@ test('dump.py compares table merges on the demo_table output', { skip: !process.
     assert.deepEqual(merge.filter(f => fields(up, unmerged).has(f)), merge);
     // Covered cells' empty bodies are no longer dropped once the cells are not covered.
     assert.ok(fields(up, unmerged).has('paragraphs'));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// Issue #955: the same autoPage calls on both libraries, with text added to
+// the slides newAutoPagedSlides returns (a new one, a reused one, and the
+// list of a later plain addTable), dump alike.
+test('newAutoPagedSlides matches upstream through dump.py', { skip: !process.env.PYTHON && 'PYTHON not set' }, async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { mkdtempSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = mkdtempSync(join(tmpdir(), 'pptxgenjs-paged-'));
+  const build = PptxGenJS => {
+    // Fresh inputs per library: upstream writes into its option objects.
+    const rows = [...'ABCDEFGHIJ'].map(c => [c, 'row' + c]); // one word: upstream splits runs at spaces (known difference)
+    const opts = { x: 0.5, y: 0.5, w: 4, h: 1.65, colW: [1, 3], margin: 0, autoPage: true };
+    const pres = new PptxGenJS();
+    const first = pres.addSlide();
+    const second = pres.addSlide();
+    second.addText('second', { x: 5, y: 0.5, w: 3, h: 0.5 });
+    first.addTable(rows, opts);
+    const paged = first.newAutoPagedSlides;
+    assert.equal(paged.length, 2);
+    assert.equal(paged[0], second);
+    paged.forEach((slide, i) => slide.addText('continued ' + i, { x: 5, y: 1, w: 3, h: 0.5 }));
+    paged.at(-1).addTable([['plain']], { x: 0.5, y: 4 });
+    assert.deepEqual(paged.at(-1).newAutoPagedSlides, []);
+    return pres.write({ outputType: 'nodebuffer' });
+  };
+  try {
+    const dumps = [];
+    for (const [name, lib] of [['upstream', 'pptxgenjs'], ['ours', '@ooxml-rs/pptx/pptxgenjs']]) {
+      const file = join(dir, name + '.pptx');
+      writeFileSync(file, await build((await import(lib)).default));
+      dumps.push(JSON.parse(execFileSync(process.env.PYTHON, ['-I', new URL('dump.py', import.meta.url).pathname, file], { encoding: 'utf8' }))[0]);
+    }
+    const [up, ours] = dumps;
+    assert.equal(up.slides.length, 3);
+    assert.equal(ours.slides.length, up.slides.length);
+    assert.deepEqual(up.slides.map((s, i) => compare(s, ours.slides[i], `slides.${i}`, 'slides.*')), up.slides.map(() => []));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
