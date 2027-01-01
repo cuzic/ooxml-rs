@@ -856,7 +856,7 @@ write. Rust uses only `docx::RunFormat`/`ParagraphFormat` (no ooxml-docx change)
   constructors pass only type and styleId as attributes, so a per-style `default` flag is
   outside the contract, as are table and external styles.
 - Known differences (see `packages/docx/known-differences.json`): `DUPLICATE_STYLE_NAME` for
-  ambiguous display names after TOC displacement. An omitted name uses the id because G7
+  ambiguous display names after TOC displacement, and `TRAILING_EMPTY_PARAGRAPH` (du7: the empty paragraph after a body that ends in a table). An omitted name uses the id because G7
   requires a name. Empty `styles: {}` remains unsupported. Factory colours use literal RGB
   without theme metadata. G7 enforces reference existence and kind and marks custom additions
   as custom styles. Replacing an id with a different kind is refused.
@@ -1044,6 +1044,6 @@ plan's twips are unsigned); upstream accepts it.
 
 A new document containing only tables starts with the table, as upstream does (owner
 decision 2027-01-01, replacing the 2026-12-31 one): there is no leading paragraph and one
-trailing paragraph (§4). This needs no new ooxml-docx API because `write_nodes` keeps its own
+trailing paragraph (G3's rule for the last block of a body; §4 is the section-break rule and does not apply to a final section). The trailing paragraph is a known difference (`known-differences.json`). This needs no new ooxml-docx API because `write_nodes` keeps its own
 placement paragraph. Tests: `a_table_only_body_has_no_leading_paragraph` (Rust) and the
 body-order read-back test.
