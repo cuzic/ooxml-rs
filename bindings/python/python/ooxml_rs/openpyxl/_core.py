@@ -568,7 +568,7 @@ class Worksheet:
         cache = self._cache
         if (r, c) not in cache:
             try:  # a miss reads the rest of the row strip too: a script walking cells costs one native call per strip
-                self._prefetch(r, c, r, c + _STRIP - 1)
+                self._prefetch(r, c, r, min(c + _STRIP - 1, 16384))
             except Exception:  # a neighbour the script did not ask for must not raise: read only this cell
                 cache[(r, c)] = self._read_native(((r, c), (r, c)))[0][0]
         return cache[(r, c)]

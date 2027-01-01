@@ -257,14 +257,20 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
     for _ in range(400):
         pair = [m.Workbook().active for m in (compat, openpyxl)]
         for step in range(15):
-            kind = rng.choice(["touch", "set", "slice", "append", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
+            kind = rng.choice(["touch", "set", "slice", "append", "rw", "move", "move", "move", "setmove", "insrows", "delrows", "inscols", "delcols"])
             at, amount = rng.randint(1, 9), rng.randint(1, 4)
             r, c = rng.randint(1, 9), rng.randint(1, 6)
             r2, c2 = r + rng.randint(0, 4), c + rng.randint(0, 3)
             dr, dc = rng.randint(-r + 1, 5), rng.randint(-c + 1, 4)
+            k = rng.randint(1, 15)
+            reads = []  # #928: what each side read through Cell.value
             for ws in pair:
                 if kind == "touch":
-                    ws.cell(r, c).value
+                    reads.append(ws.cell(r, c).value)
+                elif kind == "rw":  # read a cell, write a right-hand neighbour (it sits in the prefetched strip), read it again
+                    reads.append((ws.cell(r, c).value, ws.cell(r, c + k).value))
+                    ws.cell(r, c + k).value = step
+                    reads.append(ws.cell(r, c + k).value)
                 elif kind == "set":
                     ws.cell(r, c).value = step
                 elif kind == "slice":
@@ -281,6 +287,8 @@ def test_random_moves_and_appends_match_upstream():  # PR 909 M2, M3: openpyxl 3
                     getattr(ws, {"insrows": "insert_rows", "delrows": "delete_rows", "inscols": "insert_cols", "delcols": "delete_cols"}[kind])(at, amount)
             ours, upstream = pair
             where = (kind, r, c, r2, c2, dr, dc, at, amount)
+            half = len(reads) // 2
+            assert reads[:half] == reads[half:], where
             assert (ours.min_row, ours.max_row, ours.min_column, ours.max_column, ours.dimensions) == (
                 upstream.min_row, upstream.max_row, upstream.min_column, upstream.max_column, upstream.dimensions,
             ), where
