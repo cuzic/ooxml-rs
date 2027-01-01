@@ -695,13 +695,12 @@ fn finish_sections(doc: &mut Document, sections: &[SectionPrep], ends: &[ParaRef
     Ok(())
 }
 
-/// A page field goes after its anchor run, which is emptied first. Right to left, so that the five runs of a
+/// A page field (no result run, as upstream writes it) replaces its anchor run. Right to left, so that the five runs of a
 /// field do not move an anchor still to come; the anchors of one paragraph are in run order.
 fn write_pages(doc: &mut Document, pages: &[PageRun]) -> Result<()> {
     for (p, index, spec, path) in pages.iter().rev() {
         let anchor = docx::RunRef::new(*p, *index);
-        at(doc.set_run_text_at(anchor, ""), path)?;
-        at(doc.insert_field(RunPosition::After(anchor), spec.clone()), path)?;
+        at(doc.replace_run_with_page_field(anchor, spec.clone()), path)?;
     }
     Ok(())
 }

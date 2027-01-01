@@ -106,6 +106,8 @@ fn hyperlink_switch(enabled: bool) -> &'static str {
 enum FieldMode {
     Cached(Option<u32>),
     DirtyOnly,
+    /// A pagination field with no result run, in place of its anchor run (docx-js writes it so).
+    ReplaceAnchor,
 }
 
 impl Document {
@@ -134,6 +136,14 @@ impl Document {
         self.insert_field_impl(at, f, FieldMode::Cached(Some(cache)))
     }
 
+    /// Replaces the run `anchor` with a pagination field (Page, NumPages or SectionPages)
+    /// that has no result run: begin, instruction, separate and end, in the anchor's
+    /// formatting. The anchor run's text is dropped. Readers that skip recalculation show
+    /// an empty result.
+    pub fn replace_run_with_page_field(&mut self, anchor: crate::RunRef, f: FieldSpec) -> Result<()> {
+        self.insert_field_impl(RunPosition::After(anchor), f, FieldMode::ReplaceAnchor)
+    }
+
     /// Inserts a REF, PAGEREF, SEQ or TOC with a dirty begin marker and an
     /// empty result without requiring or changing the updateFields setting.
     /// Readers that skip recalculation will show an empty result.
@@ -152,7 +162,7 @@ impl Document {
         mode: FieldMode,
     ) -> Result<()> {
         self.write_gate_for(Operation::Text)?;
-        if matches!(mode, FieldMode::Cached(Some(_))) && f.page_code().is_none() {
+        if matches!(mode, FieldMode::Cached(Some(_)) | FieldMode::ReplaceAnchor) && f.page_code().is_none() {
             return Err(Error::InvalidValue {
                 what: "pagination field",
                 value: format!("{f:?}"),
@@ -166,7 +176,7 @@ impl Document {
                     value: format!("{f:?}"),
                 });
             }
-            FieldMode::DirtyOnly => None,
+            FieldMode::DirtyOnly | FieldMode::ReplaceAnchor => None,
             FieldMode::Cached(cache) => cache,
         };
         if mode != FieldMode::DirtyOnly
@@ -238,7 +248,7 @@ impl Document {
         let (instruction, cached, refresh_property) =
             self.field_value(f, page_cache.unwrap_or(1), preceding, (p.raw(), index))?;
         let pieces = match mode {
-            FieldMode::DirtyOnly => None,
+            FieldMode::DirtyOnly | FieldMode::ReplaceAnchor => None,
             FieldMode::Cached(_) => Some(map_text(&cached)?),
         };
         let part = data.id.part.clone();
@@ -258,6 +268,9 @@ impl Document {
             dirty.is_some() || refresh_property,
             pieces.as_deref(),
         )?;
+        if mode == FieldMode::ReplaceAnchor {
+            p.remove_at(index - 1);
+        }
 
         let mut plan = RegistryPlan::new(&self.pkg);
         plan.stage_part(&self.pkg, &part, xml)?;
@@ -606,6 +619,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn page_field_replaces_its_anchor_run_and_has_no_result_run() {
+        let source = crate::test_package::docx(
+            "<w:p><w:r><w:t>a</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:t> </w:t></w:r><w:r><w:t>z</w:t></w:r></w:p>",
+            None,
+        );
+        let mut doc = Document::from_bytes(source.clone()).unwrap();
+        let para = doc.paragraph(0).unwrap().para_ref();
+        let anchor = crate::RunRef::new(para, 1);
+        // A field that is not a pagination field, and a missing anchor, change nothing.
+        let seq = FieldSpec::Seq { identifier: "S".into() };
+        assert!(doc.replace_run_with_page_field(anchor, seq).is_err());
+        assert!(doc.replace_run_with_page_field(crate::RunRef::new(para, 9), FieldSpec::Page).is_err());
+        assert_eq!(doc.to_bytes().unwrap(), source);
+        doc.replace_run_with_page_field(anchor, FieldSpec::Page).unwrap();
+        let doc = Document::from_bytes(doc.to_bytes().unwrap()).unwrap();
+        let runs: Vec<_> = doc.paragraph(0).unwrap().raw().elements().collect();
+        // a, begin, instr, separate, end, z: no anchor run, no result run
+        assert_eq!(runs.len(), 6);
+        let kinds: Vec<_> = runs[1..5].iter().map(|r| r.elements().last().unwrap().attr(w("fldCharType"))).collect();
+        assert_eq!(kinds, [Some("begin"), None, Some("separate"), Some("end")]);
+        assert!(runs[1..5].iter().all(|r| r.elements().next().unwrap().is(w("rPr"))), "the anchor's format is kept");
     }
 
     #[test]
