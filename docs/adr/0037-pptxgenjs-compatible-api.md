@@ -2181,7 +2181,7 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
   width below one EMU per column"): the named-layout case above now records a 0 EMU frame, since the
   plan application no longer passes the frame to `add_table`. Two inputs for which upstream writes the
   same shape (a 0 EMU frame over 914,400 EMU columns, `src/gen-xml.ts:180,203-207`) are still refused
-  with `INVALID_VALUE` (`w`): `w: 0` on a layout assigned by name (`src/gen-objects.ts:899-904` treats a
+  with `INVALID_VALUE` (`w`): `w: 0` on a layout assigned by name (`src/gen-objects.ts:900-904` treats a
   falsy `w` as omitted), and omitted `w` and `colW` on a `defineLayout` layout at most 1 inch wide
   (`Math.floor` of the width less the margins is 0). Follow-up: accept both as upstream does.
 - **Cases**: `case_table_width_named` (LAYOUT_WIDE, the setup's) and `case_table_width_defined`
