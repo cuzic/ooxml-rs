@@ -19,8 +19,10 @@ import { ShapeType } from '../../../src/pptxgenjs/presets.mjs';
 // ----------------------------------------------------------------- helpers
 
 const INVALID = 'INVALID_VALUE', UNSUPPORTED = 'UNSUPPORTED_OPTION', NOT_FOUND = 'NOT_FOUND';
+// Image paths are shown relative to upstream/, so names do not depend on the checkout.
+const upstreamDir = decodeURIComponent(new URL('../upstream/', import.meta.url).pathname);
 const show = v => (typeof v === 'number' && !Number.isFinite(v)) || v === undefined ? String(v)
-  : typeof v === 'string' ? JSON.stringify(v) : JSON.stringify(v).slice(0, 60);
+  : typeof v === 'string' ? JSON.stringify(v.replace(upstreamDir, '')) : JSON.stringify(v).slice(0, 60);
 // A 6 × 8 grid on LAYOUT_WIDE (13.33 × 7.5 in).
 const box = i => ({ x: 0.15 + (i % 6) * 2.2, y: 0.15 + Math.floor(i / 6) * 0.9, w: 2.1, h: 0.8 });
 const label = (key, v) => `${key}: ${show(v)}`;

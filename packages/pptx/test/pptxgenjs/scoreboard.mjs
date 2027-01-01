@@ -327,7 +327,7 @@ function render(all, declared) {
     '',
     '| Deck | Slide | Case | Milestone | Result | Reason | Upstream |',
     '| --- | --- | --- | --- | --- | --- | --- |',
-    ...cases.map(s => `| ${code(s.module)} | ${s.id} | ${cell(s.case)} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.expect ? 'refused as expected' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${cell(s.upstream.slice(0, 120))} |`),
+    ...cases.map(s => `| ${code(s.module)} | ${s.id} | ${cell(s.case)} | ${s.milestone ?? '—'} | ${s.pass ? 'pass' : 'fail'} | ${cell(s.pass ? (s.expect ? 'refused as expected' : '') : s.reason + (s.differences ? ` (${s.differences.length} fields)` : ''))} | ${cell(s.upstream.replaceAll(here, '').slice(0, 120))} |`),
     '',
     '### Differences of failing M1 cases',
     '',
