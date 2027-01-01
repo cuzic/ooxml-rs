@@ -1847,4 +1847,9 @@ No plan field, schema or Rust change: each option maps onto the existing plan v1
 - **Harness.** `milestones` lists `pres.shapes`, `slide.bkgd` and `slide.color` as M1; the
   recording walks `border` sub-keys under `textBorder`; `dump.py` also reads `cNvSpPr@txBox` per
   `sp`, so `isTextBox` is compared.
+- **Result** (harness, 2027-01-01): none of these options is refused on `demo_text` 01 or
+  `demo_image` 02, 03, 05. `demo_image` 02 passes. `demo_text` 01 stops at the run options of the
+  parallel unit (`charSpacing`, PR #964). `demo_image` 03 differs only in the text body ours writes
+  on an `addShape` rectangle (upstream writes none, `src/gen-objects.ts:676`, `src/gen-xml.ts:1160`)
+  and `demo_image` 05 only in the image shadow's `sx`/`sy`/`kx`/`ky`; neither comes from this unit.
 
