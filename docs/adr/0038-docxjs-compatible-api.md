@@ -1285,7 +1285,7 @@ existing restrictions on formatting a base with several sections or no trailing 
   here; wrap the run in `systemd-run --user --scope` locally if that matters. Other limits: the environment is
   `PATH` and `HOME` only; Python dumps run with a 120 s SIGKILL timeout. CI pins `python-docx==1.2.0` and `lxml==6.1.3`.
 - **Score.** M1: 23 of 43 demos pass (18 fail, 2 refused); all demos 26 of 182. The M1 denominator fell from 51 to 43 (classifier), and the pass count rose from 18 because of the normalization (endnotes, new-headers-in-new-section, multiple-columns, page-sizes, different-width-columns, footnotes); `styles__paragraph-style-with-shading-and-borders` was a pass and is now a fail on the style's shading (`fill` "auto" in ours); `text__languages` now fails on `doc_defaults.pPrDefault` only (the colour case is normalized).
-- **M1 fixes (2027-01-01).** M1: 41 of 43 demos pass (0 fail, 2 refused); all demos 44 of 182. M1 is not complete: the two ragged-row refusals remain.
+- **M1 fixes (2027-01-01).** M1: 41 of 43 demos pass (0 fail, 2 refused); all demos 44 of 182. The two ragged-row refusals remain here; see "Ragged rows" below.
   Fixed in ours, to match upstream: (A) a table without `width` is `auto` with `w:w="100"` (`table.ts:142`), and an
   `auto` width keeps its size (`TableWidth::AutoSized`); (B) the strings and `Tab`s of one `TextRun`'s `children` are one
   run that keeps its `rPr`; (C) a page field is four runs (begin, instruction, separate, end) with no anchor run and no
@@ -1295,7 +1295,7 @@ existing restrictions on formatting a base with several sections or no trailing 
   dumps); the known difference `EMPTY_RUN` (upstream's run with an empty `w:t`, du1/du2 above) is applied to upstream's dump.
   `replace_run_with_page_field` refuses an anchor run that holds anything but `w:rPr` and `w:t` (`RunNotTextOnly`),
   and the refusal writes nothing (PR #969 round 1, M1); ADR-0015 §7 has the note.
-  Left: the two ragged-row refusals. `fields__sequential-captions` is a known difference now (owner decision taken
+  Left: the two ragged-row refusals (done below). `fields__sequential-captions` is a known difference now (owner decision taken
   as recommended, PR #969): see `SEQ_FIELD_SHAPE` below.
 
 - **Known difference `SEQ_FIELD_SHAPE` (PR #969).** docx 9.21.0 writes a `SEQ` field as a single run holding the
@@ -1367,3 +1367,20 @@ contracts `Document.load` (the twelve options of § 4) and `Document.load.styles
   base, style refusals, ids, properties, span diff, out-of-range base), `packages/docx/test/docxjs-load.test.mjs` (options,
   gates, style resolution, section fields) and `docxjs-load-e2e.test.mjs` (the real Wasm, python-docx read-back, the
   refusals with the base unchanged). The Word-made fixture and "Word opens without repair" (c) are owner work.
+
+- **Ragged table rows accepted (2027-01-01; owner asleep, recommended option taken: match upstream).** Rows of a table
+  may have different cell counts (grid spans included). docx 9.21.0 writes each row's cells as given and takes the grid
+  from the widest row (`countGridColumns`, `column-widths.ts`); a short row is not padded. `table()` in `normalize.mjs`
+  now checks each row against `columnWidths` when given and otherwise only against 16384; `grid()` and the byte estimate
+  use the widest row. `TableSpec::validate` (ooxml-docx) refuses only a row wider than the grid (`InconsistentGrid`,
+  `Err` writes nothing); the wasm `check_restarts` runs for every row that fits the grid. Still refused: a row wider than
+  explicit `columnWidths`, and a vertical-merge carry that lands past the end of its row. The table the demos write reads
+  back for viewing; editing it later with the ooxml-docx table API can still report `InconsistentGrid` because that
+  reader expects full rows (no `gridAfter`), which is unchanged (ADR-0011 has the note: `insert_rows`, `delete_rows`,
+  `insert_column`, `delete_column` and `merge_cells` refuse such a table with `InconsistentGrid`, writing nothing). Known difference `TRAILING_EMPTY_PARAGRAPH` now also covers
+  a header or footer that ends in a table (one empty paragraph after it; `withoutExtraStoryParagraphs` in the harness).
+  Two refusals stay where upstream writes something else: a vertical-merge carry that would continue past the end of a
+  short next row (upstream puts the continuation in the last cell of that row, `columnIndexToRootIndex`, table-row.ts)
+  and a row wider than explicit `columnWidths` (upstream writes it as given). Both are `INVALID_VALUE` at
+  `rows[i].children`; no demo needs them. du13 (`Document.load`, PR #978) is merged.
+  Score (regenerated scoreboard): M1 43 of 43 demos pass; all demos 46 of 182.

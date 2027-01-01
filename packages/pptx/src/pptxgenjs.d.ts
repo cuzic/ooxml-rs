@@ -24,13 +24,15 @@ export interface ShadowOptions {
   opacity?: number;
   color?: string;
 }
+// ShapeFillProps (PptxGenJS 4.0.1): `type: 'none'` needs no colour.
+export type FillOptions = string | { color: string; transparency?: number; type?: 'solid' } | { type: 'none'; color?: string; transparency?: number };
 export interface ShapeOptions {
   x?: Coordinate;
   y?: Coordinate;
   w?: Coordinate;
   h?: Coordinate;
   objectName?: string;
-  fill?: string | { color: string; transparency?: number };
+  fill?: FillOptions;
   line?: { color?: string; width?: number; dashType?: LineDashType; beginArrowType?: LineArrowType; endArrowType?: LineArrowType };
   hyperlink?: HyperlinkOptions;
   rectRadius?: number;
@@ -153,7 +155,7 @@ interface TableFont extends Omit<Style, 'align' | 'transparency'> {
   hyperlink?: HyperlinkOptions;
 }
 interface TableFormat<B = TableBorder> extends TableFont {
-  fill?: string | { color: string; transparency?: number };
+  fill?: FillOptions;
   valign?: 'top' | 'middle' | 'center' | 'bottom' | 'btm' | 'c' | 'm';
   margin?: number | [number, number, number, number];
   align?: Style['align'];

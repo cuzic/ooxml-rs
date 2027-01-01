@@ -192,7 +192,7 @@ impl Table {
         }
         for (i, row) in self.rows.iter().enumerate() {
             // Leave malformed row widths to G3 (InconsistentGrid).
-            if row.cells.iter().map(|c| c.span.0).sum::<i64>() == self.column_widths.len() as i64 {
+            if row.cells.iter().map(|c| c.span.0).sum::<i64>() <= self.column_widths.len() as i64 {
                 self.check_restarts(i, path)?;
             }
             let r = t.rows.push_mut(docx::RowSpec::default());

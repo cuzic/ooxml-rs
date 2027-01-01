@@ -211,6 +211,33 @@ fn theme_indexed_and_auto_colours_and_excel_font_fields_round_trip() {
     check(read(&mut crate::Journal::from_bytes(j.to_bytes().unwrap()).unwrap()));
 }
 
+// ADR-0039 u11: a declared `strike`/`condense`/`extend` bit with a false value is written as `val="0"` and read back.
+#[test]
+fn declared_font_false_flags_are_written_as_val_zero() {
+    use crate::{DECLARED_FONT_CONDENSE, DECLARED_FONT_EXTEND, DECLARED_FONT_STRIKE};
+    let mut j = crate::Journal::from_bytes(clean_base()).unwrap();
+    let at = |c| [CellIndex { row: 0, col: c }];
+    let all = DECLARED_FONT_STRIKE | DECLARED_FONT_CONDENSE | DECLARED_FONT_EXTEND;
+    let off = crate::DeclaredFont { font: Font::default(), fields: all };
+    let mixed = crate::DeclaredFont { font: Font { strike: true, ..Font::default() }, fields: all };
+    j.set_declared_font(SheetRef::Index(0), &at(0), &off).unwrap();
+    j.set_declared_font(SheetRef::Index(0), &at(1), &mixed).unwrap();
+    let bytes = j.to_bytes().unwrap();
+    let styles = styles_xml(&bytes);
+    assert!(styles.contains(r#"<font><strike val="0"/><condense val="0"/><extend val="0"/>"#), "{styles}");
+    assert!(styles.contains(r#"<font><strike/><condense val="0"/><extend val="0"/>"#));
+    let rows = row1(&mut crate::Journal::from_bytes(bytes).unwrap(), 1);
+    let font = |i: usize| match rows[i].clone().unwrap().font { GroupRead::Value(f) => f, other => panic!("{other:?}") };
+    assert_eq!((font(0).font.strike, font(0).fields & all), (false, all));
+    assert_eq!((font(1).font.strike, font(1).fields & all), (true, all));
+    // without the bit nothing is written for a false flag
+    let plain = crate::DeclaredFont { font: Font::default(), fields: 0 };
+    let mut k = crate::Journal::from_bytes(clean_base()).unwrap();
+    k.set_declared_font(SheetRef::Index(0), &at(0), &plain).unwrap();
+    let before = styles_xml(&clean_base()).matches(r#"val="0""#).count();
+    assert_eq!(styles_xml(&k.to_bytes().unwrap()).matches(r#"val="0""#).count(), before);
+}
+
 // ADR-0039 P: the protection group is written alone, read back per group, and a refusal changes nothing.
 #[test]
 fn protection_round_trips_keeps_other_groups_and_refuses_unchanged() {

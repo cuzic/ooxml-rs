@@ -302,7 +302,7 @@ upstream = "cell/cell.py StyleableObject.__set__ (the IndexedList holds the obje
 
 [[difference]]
 case = "u15_styles_merged"
-reason = "a colour given in lowercase hex (`Side(color=\"ff0000\")`) is stored uppercase by the native writer; upstream keeps the case as typed (ADR-0039 M2 G: the gradient itself matches)"
+reason = "a colour given in lowercase hex (`Side(color=\"ff0000\")`) is stored uppercase: openpyxl saves the colour string as written, while the native keeps colours as `Color::Rgb(u32)`, which has no case; kept as a known difference (decided on #873, ADR-0039 M2 G: the gradient itself matches)"
 upstream = "styles/colors.py Color (the string is stored as given)"
 
 [difference.expect]

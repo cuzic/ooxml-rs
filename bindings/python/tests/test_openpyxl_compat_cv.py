@@ -63,7 +63,7 @@ def test_font_fields_of_excel_round_trip_through_a_save():
     assert (got.family, got.scheme, got.charset, got.vertAlign, got.condense, got.extend) == (2.0, "minor", 128, "superscript", True, True)
 
 
-@pytest.mark.parametrize("kw", [dict(outline=True), dict(shadow=True), dict(condense=False), dict(b=False), dict(family=2.5), dict(charset=300)])
+@pytest.mark.parametrize("kw", [dict(outline=True), dict(shadow=True), dict(outline=False), dict(family=2.5), dict(charset=300)])
 def test_remaining_font_refusals_leave_the_workbook_byte_identical(kw):
     ws = Workbook().active
     before = ws.parent._native.to_bytes()

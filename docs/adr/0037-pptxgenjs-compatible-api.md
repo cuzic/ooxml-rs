@@ -2037,6 +2037,36 @@ v4.0.1 (`src/…`, tag v4.0.1).
   holds no shape, background, hidden flag or notes (review m5). The 11 failing cases are the
   upstream defects above.
 
+### `fill.type`（#979、2027-01-01）
+
+PR #975 round 1 m4. Sources are PptxGenJS v4.0.1 (`src/…`, tag v4.0.1).
+
+- **Upstream.** `ShapeFillProps.type` is `'none' | 'solid'`, default `'solid'` (`src/core-interfaces.ts:190-194`).
+  `genXmlColorSelection` reads it only when truthy (`src/gen-utils.ts:198`) and writes `a:solidFill` for
+  `'solid'`, nothing for any other value (`:206-213`); with `'none'` the colour and transparency are unused.
+  So on `addShape`/`addText` `{ type: 'none' }` leaves `spPr` without a fill element, where an absent
+  `fill` writes `<a:noFill/>` (`src/gen-xml.ts:505`); upstream writes no `p:style`, so both draw no fill.
+  `{ type: 'solid' }` without a colour warns and writes black (`src/gen-utils.ts:137-152`). Table cells
+  take the same path (`src/gen-xml.ts:317-318`, written at `:367`); a cell's own `fill` object is truthy, so
+  `{ type: 'none' }` on a cell also keeps the table-level fill out (`src/gen-xml.ts:303-305`).
+- **Ours.** `fill.type` (contract `fill`) and `tableFill.type` accept `'solid'` and `'none'`; any other value,
+  including `''` and `null`, is `INVALID_VALUE` at `fill.type` (§5). `'solid'` is the same as no `type`
+  (a colour is still required). `'none'` records no fill in the plan, so ours writes no fill element either,
+  as upstream; a colour or transparency beside it is still checked and then unused (as `shadow.type: 'none'`).
+  On a table, `'none'` drops the cell's fill, including one inherited from the table. No plan change.
+- **Not added.** `slide.background.type` stays outside the contract: upstream writes
+  `<p:bgPr></p:bgPr>` with no fill for `'none'` (`src/gen-xml.ts:92-93`), which the schema does not allow.
+  `line.type` (`ShapeLineProps extends ShapeFillProps`) is not part of #979 and stays refused.
+- **Cases.** The refusal of `{ color: 'FF0000', type: 'solid' }` is replaced by compared values
+  (`{ color, type: 'solid' }`, `{ type: 'none' }`, `{ type: 'none', color, transparency }`) on addText and
+  addShape, the generated option `fill.type` (`'solid'`, `'none'` over `color: 'FF0000'`), and the
+  hand-written case "table fill.type none on the table and on a cell" (M2). Refused: `{ type: 'solid' }`,
+  `{ type: 'gradient', color }`, `{ type: 'none', color: 'bogus' }`, and `'gradient'`, `''`, `'None'`, `null`.
+  Every compared value matches upstream; no known difference was added.
+- **Result** (harness): M1 demo slides 10 of 10; compared M1 cases 343 of 354 (the 11 upstream defects of
+  "M1 の生成ケース"); expected refusals 489 of 489. `demo_shape` 1 and 2 are now refused on other options
+  (`line.type`, `points`).
+
 ### M2 setup unit（`createMasterSlides` を通す）(2027-01-01)
 
 § Conformance "Running a demo" runs the full upstream setup for `demo_master`, `demo_table` and later
@@ -2113,4 +2143,4 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
   has no API to reorder shapes. Their slide-number text also differs (13 against 10): ours has fewer
   slides before them because 8.x is refused.
 - **Result** (2027-01-01): `demo_master` 3 of 6, `demo_table` 16 of 39; M1 10 of 10, all slides 29 of
-  81; M1 cases compared 341 of 352, expected refusals 475 of 475.
+  81; M1 cases compared 343 of 354, expected refusals 489 of 489 (with `fill.type` above merged).

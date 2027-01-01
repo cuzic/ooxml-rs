@@ -1674,7 +1674,8 @@ impl TableSpec {
                 }
                 col = col.checked_add(cell.span as usize).ok_or(Error::InconsistentGrid)?;
             }
-            if col != self.column_widths.len() {
+            // A row may be shorter than the grid (ADR-0038: upstream writes ragged rows as given).
+            if col > self.column_widths.len() {
                 return Err(Error::InconsistentGrid);
             }
             above = current;

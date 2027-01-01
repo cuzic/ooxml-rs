@@ -974,3 +974,12 @@ texts are kept below for the record.
 
 - The § 10 row "`move_range` on a sheet with a note added since the last save (c121)" is gone: the move is now accepted (the native reads a part the session replaced from its current bytes, ADR-0041 post-acceptance note on #939). Case c121 matches upstream and is no longer a known difference.
 - Public behaviour change: `insert_rows`/`delete_rows`/`insert_cols`/`delete_cols` on a sheet with a note added since the last save no longer refuse with `PartNotEditable` when the note is outside the band; the result no longer depends on whether a save came first.
+
+## Post-acceptance note: explicit false font flags (#873, u11)
+
+- `Font(strike=False)`, `condense=False` and `extend=False` are written as `val="0"`, as upstream does; `Font(bold=False)` and `italic=False` write nothing (upstream writes no `b`/`i` for a false value, checked against 3.1.5), so they no longer raise. `u11_styles_defaults` now stops at its next gap, a `PatternFill` with colours and no `patternType` (listed under unit 4 above), so it stays known with that reason.
+- Rust (additive): `DECLARED_FONT_STRIKE` (64) joins the `DeclaredFont::fields` bits and is set when a read font contains `strike`. `set_declared_font` writes a `strike`, `condense` or `extend` whose bit is set and whose value is false as `val="0"`; before, a set `condense`/`extend` bit with a false value wrote nothing. A true value and a clear bit behave as before. The binding takes `off=("strike", ...)` for it.
+- Still refused: `Font.outline`/`shadow` (any non-None value), and an explicit false flag in a differential font (conditional format). `DeclaredFont::fields` is a `u8` with no bit left for the value of `outline`/`shadow`; carrying them needs a wider `fields` or a new field (an API change, see the #873 PR's open questions).
+- Public behaviour changes (m3): a font read with `strike` now carries bit 64 in `DeclaredFont::fields` (`cell_styles`/`CellStyleRead`, `declared_rich_text`, the streaming reader's per-run flag bytes); and a `condense`/`extend` bit set with a false value now writes `val="0"` (it wrote nothing).
+- Rich text (m1): `build_rpr` still writes no `val="0"` and ignores the strike bit, so the native `set_rich_text` refuses a run that carries `off` (`ValueError`, nothing changed; the Python `InlineFont` already refuses a false flag). Differential fonts do not take `off` either (m2).
+- u15 (decision on #873): kept as a known difference. openpyxl saves the colour string as written; the native keeps colours as `Color::Rgb(u32)`, which has no case.

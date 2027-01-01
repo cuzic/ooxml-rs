@@ -7,7 +7,7 @@ from ._base import Style, to_color
 
 _UNDERLINE = (None, "single", "double", "singleAccounting", "doubleAccounting")
 # Fields the native declared-font write cannot express: any value but None is refused (never dropped).
-# (`outline` and `shadow` have no Rust `Font` field; a False `condense`/`extend` is `val="0"`, which the native does not write.)
+# (`outline` and `shadow` have no Rust `Font` field and no `DeclaredFont` bit that carries a value.)
 _NO_NATIVE = ("outline", "shadow")
 
 
@@ -58,17 +58,20 @@ class Font(Style):
     def __repr__(self):
         return "Font(" + ", ".join(f"{k.lstrip('_')}={getattr(self, k)!r}" for k in self.__slots__ if getattr(self, k) is not None) + ")"
 
-    def _native_fields(self):
-        """Keywords of the native ``set_declared_font``; raises for a field it cannot write."""
+    def _native_fields(self, dxf=False):
+        """Keywords of the native ``set_declared_font``; raises for a field it cannot write.
+
+        ``dxf``: a differential font cannot carry ``val="0"`` flags, so an explicit False is refused there."""
         for k in _NO_NATIVE:
             if getattr(self, k) is not None:
                 raise unsupported(f"Font.{k}")
-        # an explicit False would be written upstream as <b val="0"/>; the native writes no element for it
-        for k in ("_b", "_i", "strike", "condense", "extend"):
-            if getattr(self, k) is False:
-                raise unsupported(f"Font.{k}=False")
+        # upstream writes nothing for b=False and i=False, and `val="0"` for an explicit False of the others
+        off = tuple(k for k in ("strike", "condense", "extend") if getattr(self, k) is False)
+        if off and dxf:
+            raise unsupported(f"Font.{off[0]}=False")
         color = self._color and self._color.native()
-        return dict(name=self.name, size=self.sz, bold=bool(self._b), italic=bool(self._i), strike=bool(self.strike),
-                    underline=self.u, color=color, family=_byte("family", self.family), scheme=self.scheme,
-                    charset=_byte("charset", self.charset), vert_align=self.vertAlign, condense=bool(self.condense),
-                    extend=bool(self.extend))
+        d = dict(name=self.name, size=self.sz, bold=bool(self._b), italic=bool(self._i), strike=bool(self.strike),
+                 underline=self.u, color=color, family=_byte("family", self.family), scheme=self.scheme,
+                 charset=_byte("charset", self.charset), vert_align=self.vertAlign, condense=bool(self.condense),
+                 extend=bool(self.extend))
+        return {**d, "off": off} if off else d

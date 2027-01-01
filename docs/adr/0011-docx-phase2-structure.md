@@ -1324,3 +1324,17 @@ is read once per batch. `insert_paragraph_with`, `add_footnote_blocks` and `add_
 not write `list`: `Some` is refused with `InvalidValue { what: "list" }` before any change.
 The nesting-depth check of the one-by-one path cannot trigger at the body (no API lowers the limit), so the batch has none. `NewParagraph` literals without `..Default::default()` must add
 `list: None`. The wasm crate writes numbered plan paragraphs through this field (ADR-0038 du6, PR #913).
+
+### Post-acceptance note: `insert_table` accepts short rows (ADR-0038 M1, PR #983)
+
+This changes the G3a wording above ("A row must cover exactly the grid") and the §7 precondition that a table has a
+consistent grid. `TableSpec::validate` now refuses only a row wider than `column_widths` (`InconsistentGrid`); a row
+with fewer columns than the grid is written as given, with no `w:gridAfter` (docx 9.21.0 writes the same shape).
+`Err` still writes nothing. The accepted text above is not rewritten.
+
+Tables with a short row are not editable by the §7 structure operations. `insert_rows`, `delete_rows`, `insert_column`,
+`delete_column` and `merge_cells` read the grid first, which expects every row to cover it, and return
+`InconsistentGrid` without writing (the output is byte-identical; `ragged_table_is_refused_by_later_grid_edits`).
+`cell_at`, `set_cell_text` and `table_grid_columns` do not use that reader and still work. Writing `w:gridAfter` for
+short rows would keep the §7 invariant but would differ from upstream; it is not done (owner decision, if wanted).
+The Python binding does not expose `insert_table` (no binding change).
