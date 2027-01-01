@@ -1650,8 +1650,11 @@ impl Default for InsertedTable {
     }
 }
 
+/// Writes the content of cell (row, cell) into its lens.
+pub(crate) type CellContent<'a> = dyn FnMut(usize, usize, &mut LensMut<'_, TableCell>) -> Result<()> + 'a;
+
 impl TableSpec {
-    fn validate(&self) -> Result<()> {
+    pub(crate) fn validate(&self) -> Result<()> {
         if self.rows.is_empty() || self.column_widths.is_empty() {
             return Err(Error::InvalidValue { what: "table rows or columns", value: "0".into() });
         }
@@ -1683,7 +1686,13 @@ impl TableSpec {
         Ok(())
     }
 
-    fn write(&self, mut tbl: LensMut<'_, wml::Table>) -> Result<()> {
+    fn write(&self, tbl: LensMut<'_, wml::Table>) -> Result<()> {
+        self.write_with(tbl, &mut |_, _, tc| tc.insert::<P>().map(drop).map_err(Error::from))
+    }
+
+    /// [`Self::write`] with the content of each cell (row, cell index) left to `cell`, which gets the
+    /// cell after its properties.
+    pub(crate) fn write_with(&self, mut tbl: LensMut<'_, wml::Table>, cell_content: &mut CellContent<'_>) -> Result<()> {
         let mut pr = tbl.insert::<wml::TableProperties>()?;
         if let Some(width) = self.width {
             width.write(pr.insert::<wml::TableWidth>()?)?;
@@ -1711,7 +1720,7 @@ impl TableSpec {
         for width in &self.column_widths {
             grid.insert::<GridColumn>()?.set_attr(w("w"), width.format_into(&mut buf))?;
         }
-        for row in &self.rows {
+        for (r, row) in self.rows.iter().enumerate() {
             let mut tr = tbl.insert::<TableRow>()?;
             if row.cant_split || row.header || row.height.is_some() {
                 let mut pr = tr.insert::<TableRowProperties>()?;
@@ -1727,7 +1736,7 @@ impl TableSpec {
                     pr.insert::<wml::TableHeader>()?;
                 }
             }
-            for cell in &row.cells {
+            for (c, cell) in row.cells.iter().enumerate() {
                 let mut tc = tr.insert::<TableCell>()?;
                 if cell.has_properties() {
                     let mut pr = tc.insert::<TableCellProperties>()?;
@@ -1756,7 +1765,7 @@ impl TableSpec {
                         pr.insert::<wml::TableCellVerticalAlignment>()?.set_attr(VAL, align.token())?;
                     }
                 }
-                tc.insert::<P>()?;
+                cell_content(r, c, &mut tc)?;
             }
         }
         Ok(())
@@ -1764,6 +1773,19 @@ impl TableSpec {
 }
 
 impl Document {
+    /// The depth check of a table whose container is `depth` elements deep.
+    pub(crate) fn check_table_depth(&self, spec: &TableSpec, depth: usize) -> Result<()> {
+        // The deepest possible element is tbl/tr/tc/tcPr/{tcBorders,tcMar}/<side>.
+        let extra = spec.rows.iter().flat_map(|r| &r.cells)
+            .map(|c| usize::from(c.has_properties()) + usize::from(c.has_sides()))
+            .max().unwrap_or(0);
+        let limit = self.pkg.parse_options().max_depth;
+        if depth + 5 + extra > limit {
+            return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
+        }
+        Ok(())
+    }
+
     /// Inserts a table beside a paragraph under the structure gate.
     /// Outside `w:body`, a table inserted as the last block is followed by an empty paragraph.
     /// Refuses unsupported neighbours, placement after the final section
@@ -1797,13 +1819,7 @@ impl Document {
         if !crate::format::wml_prefix_in_scope(root, &path) {
             return Err(Error::Core(ooxml_core::Error::NamespaceNotInScope(NS_W.into())));
         }
-        let extra = spec.rows.iter().flat_map(|r| &r.cells)
-            .map(|c| usize::from(c.has_properties()) + usize::from(c.has_sides()))
-            .max().unwrap_or(0);
-        let limit = self.pkg.parse_options().max_depth;
-        if path.len() + 5 + extra > limit {
-            return Err(Error::Core(ooxml_core::Error::TooDeep { limit, position: 0 }));
-        }
+        self.check_table_depth(spec, path.len())?;
         let xml = self.pkg.xml_part_mut(&data.id.part)?;
         let c = container_at(xml, data.id.kind, &path)?.ok_or(Error::NoSuchParagraph(anchor.index))?;
         on_container!(c, mut parent => {

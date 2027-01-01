@@ -119,7 +119,7 @@ pub use format::{
     Underline, VertAlign,
 };
 pub use notes::{NoteBatchError, NoteItem};
-pub use structure::{BatchError, BatchStep, BreakKind, Column, Columns, PageNumbering, HyperlinkTarget, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
+pub use structure::{BatchError, BatchStep, BreakKind, Column, Columns, PageNumbering, HyperlinkTarget, NewBlock, NewParagraph, NewRun, Orientation, PageMargins, PageSize, ParagraphSpec, Place, RunPiece, RunPosition, Section, SectionBreak, SectionFormat};
 pub use images::{DrawingId, ImageOptions, ImageSize};
 pub use styles::{StyleInfo, StyleKind, StyleSpec};
 pub use tables::{CellBorders, CellMargins, TableBorders, CellSpec, CellVAlign, InsertedTable, RowHeightRule, RowSpec, TableAlignment, TableLayout, TableSpec, TableWidth, Cell, CellMerge, CellRef, Row, RowTemplate, Table, TableRef};
