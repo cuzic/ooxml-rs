@@ -1,0 +1,955 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hello World"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "hello"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "footerReference": {
+       "id": "rId7",
+       "type": "default"
+      },
+      "headerReference": {
+       "id": "rId6",
+       "type": "default"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": {
+       "fmt": "decimal",
+       "start": "1"
+      },
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "hello in landscape"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "footerReference": {
+       "id": "rId9",
+       "type": "default"
+      },
+      "headerReference": {
+       "id": "rId8",
+       "type": "default"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": {
+       "fmt": "decimal",
+       "start": "1"
+      },
+      "pgSz": {
+       "h": "11906",
+       "orient": "landscape",
+       "w": "16838"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Page number in the header must be 2, because it continues from the previous section."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "headerReference": {
+       "id": "rId10",
+       "type": "default"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": true,
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Page number in the header must be III, because it continues from the previous section, but is defined as upper roman."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "sectPr": {
+     "_": {
+      "docGrid": {
+       "linePitch": "360"
+      },
+      "headerReference": {
+       "id": "rId11",
+       "type": "default"
+      },
+      "pgMar": {
+       "bottom": "1440",
+       "footer": "708",
+       "gutter": "0",
+       "header": "708",
+       "left": "1440",
+       "right": "1440",
+       "top": "1440"
+      },
+      "pgNumType": {
+       "fmt": "upperRoman"
+      },
+      "pgSz": {
+       "h": "16838",
+       "orient": "portrait",
+       "w": "11906"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Page number in the header must be 25, because it is defined to start at 25 and to be decimal in this section."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "headerReference": {
+     "id": "rId12",
+     "type": "default"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": {
+     "fmt": "decimal",
+     "start": "25"
+    },
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Footer on another page"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "First Default Header on another page"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Footer on another page"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Second Default Header on another page"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "LANDSCAPE (1)",
+   "page_h": 11906,
+   "page_w": 16838,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Page number: "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "begin"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "instr": "PAGE"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Page number: "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "begin"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "instr": "PAGE"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  },
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Page number: "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "begin"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "instr": "PAGE"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  }
+ }
+}

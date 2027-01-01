@@ -1,0 +1,2039 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Quarterly report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Sales were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "up 12%"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", led by "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": null,
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "EMEA"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": "https://example.com/emea"
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ". "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "Returns"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " were "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "u": "single"
+      },
+      "items": [
+       "flat"
+      ],
+      "props": {
+       "u": {
+        "val": "single"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", and costs "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "strike": true
+      },
+      "items": [
+       "rose"
+      ],
+      "props": {
+       "strike": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "CC0000"
+      },
+      "items": [
+       "fell"
+      ],
+      "props": {
+       "color": {
+        "val": "CC0000"
+       }
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Highlights"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "New customers: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "48"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "31 in EMEA"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "◦"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "17 in APAC"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "◦"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Renewals: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "highlight": "yellow"
+      },
+      "items": [
+       "97%"
+      ],
+      "props": {
+       "highlight": {
+        "val": "yellow"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2612",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "1"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Close the quarter"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "sym": {
+           "char": "2610",
+           "font": "MS Gothic"
+          }
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "sdt": {
+      "checkbox": {
+       "_": {
+        "checked": {
+         "val": "0"
+        },
+        "checkedState": {
+         "font": "MS Gothic",
+         "val": "2612"
+        },
+        "uncheckedState": {
+         "font": "MS Gothic",
+         "val": "2610"
+        }
+       }
+      }
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " Plan the next one"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": null
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "grid": [
+    "3009",
+    "3009",
+    "3009"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "0",
+       "val": "none"
+      },
+      "left": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "right": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      },
+      "top": {
+       "color": "000000",
+       "space": "0",
+       "sz": "6",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "100%"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Region"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Q2"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Q3"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "EMEA"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,050"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "1,200"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "color": "auto",
+         "fill": "E2F0D9",
+         "val": "clear"
+        },
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "APAC"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "880"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {},
+            "items": [
+             "900"
+            ],
+            "props": null,
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Total"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        },
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "2,100"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "bottom": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "left": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "right": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          },
+          "top": {
+           "color": "000000",
+           "space": "0",
+           "sz": "6",
+           "val": "single"
+          }
+         }
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "cx": "2286000",
+        "cy": "762000",
+        "drawing": "inline",
+        "image": {
+         "ct": "image/png",
+         "sha256": "f1b3424216132d8e"
+        }
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "jc": {
+     "val": "center"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The best quarter since the company started."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "ind": {
+     "right": "720"
+    },
+    "pBdr": {
+     "_": {
+      "left": {
+       "color": "CCCCCC",
+       "space": "12",
+       "sz": "24",
+       "val": "single"
+      }
+     }
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Growth, compounded: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "oMath"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "appendix"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Appendix"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    },
+    "pageBreakBefore": true
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "items": [
+       "total = sum(sales)"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Back to "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "hyperlink": {
+      "anchor": "appendix",
+      "content": [
+       {
+        "run": {
+         "eff": {
+          "color": "0563C1",
+          "u": "single"
+         },
+         "items": [
+          "the appendix"
+         ],
+         "props": {
+          "rStyle": {
+           "val": "Hyperlink"
+          }
+         },
+         "style": "Hyperlink"
+        }
+       }
+      ],
+      "target": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Written by docx: "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "b": true
+      },
+      "items": [
+       "bold"
+      ],
+      "props": {
+       "b": true,
+       "bCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " and "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "i": true
+      },
+      "items": [
+       "italic"
+      ],
+      "props": {
+       "i": true,
+       "iCs": true
+      },
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       " in a paragraph of its own."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "headerReference": {
+     "id": "rId6",
+     "type": "default"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": 720,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "i": true
+        },
+        "items": [
+         "Quarterly report"
+        ],
+        "props": {
+         "i": true,
+         "iCs": true
+        },
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         " · "
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "run": {
+        "eff": {
+         "b": true
+        },
+        "items": [
+         "Draft"
+        ],
+        "props": {
+         "b": true,
+         "bCs": true
+        },
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  },
+  "Hyperlink": {
+   "name": "Hyperlink",
+   "type": "character"
+  },
+  "ListParagraph": {
+   "name": "List Paragraph",
+   "type": "paragraph"
+  }
+ }
+}

@@ -1,0 +1,1914 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Math from LaTeX"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Inline math, such as "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "other": "oMath"
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       ", goes in a paragraph with its text. Display math, below, goes in a MathParagraph."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Fractions, roots and scripts"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "x = \\frac{-b \\pm \\sqrt{b^2 - 4ac}}{2a}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\sqrt[3]{x^3 + y^3} \\quad \\binom{n}{k} = \\frac{n!}{k!\\,(n-k)!} \\quad {}^{14}_{6}\\mathrm{C}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "f'(x) = \\lim_{h \\to 0} \\frac{f(x+h) - f(x)}{h}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Sums, integrals and other large operators"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\sum_{i=1}^{n} i^2 = \\frac{n(n+1)(2n+1)}{6}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\int_{-\\infty}^{\\infty} e^{-x^2}\\,dx = \\sqrt{\\pi} \\qquad \\oint_C \\mathbf{F} \\cdot d\\mathbf{r}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\prod_{p \\text{ prime}} \\frac{1}{1 - p^{-s}} \\qquad \\bigcup_{i \\in I} A_i \\qquad \\sum\\nolimits_{k} a_k"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Functions and brackets"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\sin^2\\theta + \\cos^2\\theta = 1 \\qquad \\log_2 n \\qquad \\operatorname{rank}(A)"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\left( \\frac{a}{b} \\right)^2 \\quad \\left\\| \\mathbf{v} \\right\\| \\quad \\left\\langle \\psi \\middle| \\phi \\right\\rangle \\quad \\lfloor x \\rfloor"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Accents, braces and boxes"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\hat{x} \\quad \\bar{x} \\quad \\vec{v} \\quad \\dot{x} \\quad \\ddot{x} \\quad \\tilde{n} \\quad \\overline{AB} \\quad \\underline{x}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\underbrace{1 + 2 + \\cdots + n}_{n \\text{ terms}} \\qquad \\overbrace{a + b}^{c}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\boxed{E = mc^2} \\qquad \\frac{\\cancel{2} x}{\\cancel{2}} = x \\qquad A \\xrightarrow{f} B"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Fonts and symbols"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\forall \\varepsilon > 0\\; \\exists \\delta > 0 : |x - a| < \\delta \\implies |f(x) - f(a)| < \\varepsilon"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\mathbb{R}^n \\quad \\mathcal{L} \\quad \\mathfrak{g} \\quad \\mathbf{F} = m\\mathbf{a} \\quad \\boldsymbol{\\alpha} \\quad A \\not\\subset B"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\nabla \\times \\mathbf{E} = -\\frac{\\partial \\mathbf{B}}{\\partial t}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Matrices and cases"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "A = \\begin{pmatrix} a_{11} & a_{12} & \\cdots \\\\ a_{21} & a_{22} & \\cdots \\\\ \\vdots & \\vdots & \\ddots \\end{pmatrix}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\det \\begin{vmatrix} a & b \\\\ c & d \\end{vmatrix} = ad - bc"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "|x| = \\begin{cases} x & \\text{if } x \\ge 0 \\\\ -x & \\text{otherwise} \\end{cases}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Aligned equations"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\begin{aligned} (a+b)^2 &= (a+b)(a+b) \\\\ &= a^2 + 2ab + b^2 \\end{aligned}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "\\begin{align} y &= mx + b \\tag{1} \\\\ y' &= m \\tag{2} \\end{align}"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Display math on the left"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "font": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": "18",
+       "szCs": "18"
+      },
+      "items": [
+       "E = mc^2"
+      ],
+      "props": {
+       "rFonts": {
+        "ascii": "Courier New",
+        "cs": "Courier New",
+        "eastAsia": "Courier New",
+        "hAnsi": "Courier New"
+       },
+       "sz": {
+        "val": "18"
+       },
+       "szCs": {
+        "val": "18"
+       }
+      },
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "other": "oMathPara"
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  }
+ }
+}

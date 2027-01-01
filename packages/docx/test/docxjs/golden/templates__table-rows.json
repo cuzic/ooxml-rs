@@ -1,0 +1,1539 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Order "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "1042"
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       ""
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "grid": [
+    "5000",
+    "2000",
+    "2000"
+   ],
+   "props": {
+    "tblBorders": {
+     "_": {
+      "bottom": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideH": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "insideV": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "left": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "right": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      },
+      "top": {
+       "color": "auto",
+       "sz": "4",
+       "val": "single"
+      }
+     }
+    },
+    "tblW": {
+     "type": "pct",
+     "w": "5000"
+    }
+   },
+   "rows": [
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "color": "FFFFFF"
+            },
+            "items": [
+             "Item"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "color": {
+              "val": "FFFFFF"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "fill": "1F4E79",
+         "val": "clear"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "5014"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "color": "FFFFFF"
+            },
+            "items": [
+             "Quantity"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "color": {
+              "val": "FFFFFF"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "fill": "1F4E79",
+         "val": "clear"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true,
+             "color": "FFFFFF"
+            },
+            "items": [
+             "Price"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true,
+             "color": {
+              "val": "FFFFFF"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "shd": {
+         "fill": "1F4E79",
+         "val": "clear"
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      }
+     ],
+     "props": {
+      "tblHeader": true
+     }
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "Apples"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "5014"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "6"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "£"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "2.40"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "Pears"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "5014"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "4"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "£"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "2.20"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "Figs"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "left"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "5014"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "12"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "center"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "£"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             "3.60"
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": false
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": {
+              "val": "false"
+             },
+             "bCs": {
+              "val": "false"
+             }
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      }
+     ],
+     "props": null
+    },
+    {
+     "cells": [
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "Total"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": null,
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "gridSpan": {
+         "val": "2"
+        },
+        "tcBorders": {
+         "_": {
+          "top": {
+           "color": "1F4E79",
+           "sz": "6",
+           "val": "double"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "7020"
+        }
+       }
+      },
+      {
+       "content": [
+        {
+         "content": [
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "£"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             "8.20"
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          },
+          {
+           "run": {
+            "eff": {
+             "b": true
+            },
+            "items": [
+             ""
+            ],
+            "props": {
+             "b": true,
+             "bCs": true
+            },
+            "style": null
+           }
+          }
+         ],
+         "props": {
+          "jc": {
+           "val": "right"
+          }
+         },
+         "style": null,
+         "t": "p"
+        }
+       ],
+       "props": {
+        "tcBorders": {
+         "_": {
+          "top": {
+           "color": "1F4E79",
+           "sz": "6",
+           "val": "double"
+          }
+         }
+        },
+        "tcW": {
+         "type": "dxa",
+         "w": "2006"
+        }
+       }
+      }
+     ],
+     "props": null
+    }
+   ],
+   "t": "tbl"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Thank you for your order."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "spacing": {
+     "before": "240"
+    }
+   },
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": 240
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  }
+ }
+}

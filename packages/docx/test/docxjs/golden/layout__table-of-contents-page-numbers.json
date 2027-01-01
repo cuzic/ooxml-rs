@@ -1,0 +1,2748 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "begin"
+         },
+         {
+          "instr": "TOC \\h \\o \"1-3\""
+         },
+         {
+          "fldChar": "separate"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      },
+      {
+       "hyperlink": {
+        "anchor": "_Toc1",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Chapter 1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc1 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc2",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 1.1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc2 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc3",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 1.2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc3 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "1",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc4",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Chapter 2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc4 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc5",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 2.1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc5 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc6",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 2.2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc6 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc7",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Chapter 3"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc7 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "2",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc8",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 3.1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc8 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc9",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 3.2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc9 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc10",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Chapter 4"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc10 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc11",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 4.1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc11 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "3",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc12",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 4.2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc12 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc13",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Chapter 5"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc13 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc14",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 5.1"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc14 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc15",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Section 5.2"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc15 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC2"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC2",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "hyperlink": {
+        "anchor": "_Toc16",
+        "content": [
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "Costs"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            "\t"
+           ],
+           "props": null,
+           "style": null
+          }
+         },
+         {
+          "run": {
+           "eff": {},
+           "items": [
+            {
+             "fldChar": "begin"
+            },
+            {
+             "instr": "PAGEREF _Toc16 \\h"
+            },
+            {
+             "fldChar": "separate"
+            },
+            "4",
+            {
+             "fldChar": "end"
+            }
+           ],
+           "props": null,
+           "style": null
+          }
+         }
+        ],
+        "target": null
+       }
+      }
+     ],
+     "props": {
+      "pStyle": {
+       "val": "TOC1"
+      },
+      "tabs": {
+       "_": {
+        "tab": {
+         "leader": "dot",
+         "pos": "9026",
+         "val": "right"
+        }
+       }
+      }
+     },
+     "style": "TOC1",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "fldChar": "end"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": null,
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "props": {
+    "alias": {
+     "val": "Contents"
+    },
+    "docPartObj": {
+     "_": {
+      "docPartGallery": {
+       "val": "Table of Contents"
+      },
+      "docPartUnique": true
+     }
+    }
+   },
+   "t": "sdt"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "The costs are summarised on page "
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       {
+        "fldChar": "begin"
+       },
+       {
+        "instr": "PAGEREF costs \\h"
+       },
+       {
+        "fldChar": "separate"
+       },
+       "4",
+       {
+        "fldChar": "end"
+       }
+      ],
+      "props": null,
+      "style": null
+     }
+    },
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "."
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc1"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Chapter 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc2"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 1.1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc3"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 1.2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost,"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc4"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Chapter 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc5"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 2.1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc6"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 2.2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc7"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Chapter 3"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which still report rebuilt which"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm,"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc8"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 3.1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be out the are be"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc9"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 3.2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc10"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Chapter 4"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc11"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 4.1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm,"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc12"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 4.2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc13"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Chapter 5"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm, finished done how storm,"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after parts to sets after"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc14"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 5.1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before the what and before"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc15"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "26",
+       "szCs": "26"
+      },
+      "items": [
+       "Section 5.2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading2"
+    }
+   },
+   "style": "Heading2",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost, is the was cost,"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "bookmark": "_Toc16"
+    },
+    {
+     "bookmark": "costs"
+    },
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Costs"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what winter harbour it what"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": null,
+   "style": null,
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": "linked",
+   "header": "linked",
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "Heading2": {
+   "name": "heading 2",
+   "type": "paragraph"
+  },
+  "TOC1": {
+   "name": "toc 1",
+   "type": "paragraph"
+  },
+  "TOC2": {
+   "name": "toc 2",
+   "type": "paragraph"
+  }
+ }
+}

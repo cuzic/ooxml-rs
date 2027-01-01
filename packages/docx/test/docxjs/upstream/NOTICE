@@ -1,0 +1,25 @@
+docx demo programs, vendored for the ADR-0038 compatibility harness.
+
+Source: https://github.com/dolanmiu/docx, tag 9.21.0, commit 1d3f2939a40346a825143378a41bf58406676abb
+(tag tarball sha256 ff3b2622c2a07ad6f11779a9cae00a224e07750156b7e92bdee084f1b553771c).
+Files: demo/**, except demo/index.ts (the interactive runner) and demo/exporting/browser.html (loads a
+script from a CDN; not a demo). Licence: MIT (LICENSE in this directory), Copyright (c) 2016 Dolan.
+
+Edits (made by ../vendor-upstream.sh; nothing else is changed):
+- images/base64-images.ts, images/image-from-buffer.ts, images/image-in-merged-table-cell.ts: the
+  128x128 PNG inlined as base64 (imageBase64Data) is replaced by a generated PNG of the same size.
+- getting-started/cv.ts: the upstream author's phone number, LinkedIn URL, name and personal website,
+  and the third-party referee line (name, job title, address, email), are replaced by placeholders
+  (Jane Doe, example.com, +44 0000 000000, "Referee Name, Example University"); see replacements.txt.
+
+Assets:
+- Images: no upstream image is redistributed. Each png/jpg/jpeg/gif/bmp/svg under demo/assets is a
+  generated file of the same format and pixel size (svg: same width, height and viewBox); see
+  replacements.txt.
+- Fonts: Kaushan Script is under the SIL Open Font License 1.1 (Crimson Text is not vendored: no demo
+  uses it). KaushanScript-OFL.txt is added here: the copyright lines and OFL statement from the font's
+  name table, followed by the OFL 1.1 text.
+- Not vendored (origin or licence not stated): the .docx/.dotx templates, custom-styles.xml and
+  numbered-headings/{styles,numbering}.xml, vbaProject.bin, embedded-files/budget.xlsx and tone.wav,
+  and Pacifico.ttf (its name table says "All rights reserved" and gives no licence). Demos that read
+  them are marked "skipped": "asset" in ../golden/.

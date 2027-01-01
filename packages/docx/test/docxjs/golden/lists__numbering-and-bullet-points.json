@@ -1,0 +1,1456 @@
+{
+ "body": [
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hey you"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "upperRoman",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "What's up fam"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hello World 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Yeah boi"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "lowerLetter",
+    "level": 2,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "2160"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%3)"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "2"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hey you"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "What's up fam"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": null,
+    "text": "○"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hello World 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 2,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "2160"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": null,
+    "text": "■"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "2"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Yeah boi"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 3,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "2880"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": null,
+    "text": "●"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "3"
+      },
+      "numId": {
+       "val": "1"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "101 MSXFM"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "upperLetter",
+    "level": 3,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "2880"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%4)"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "3"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "back to level 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "decimal",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%2."
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "back to level 0"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "upperRoman",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "259",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "%1"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "2"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {
+       "color": "2E74B5",
+       "sz": "32",
+       "szCs": "32"
+      },
+      "items": [
+       "Custom Bullet points"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "props": {
+    "pStyle": {
+     "val": "Heading1"
+    }
+   },
+   "style": "Heading1",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "What's up fam"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "ὠ"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hey you"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 0,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "720"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "ὠ"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "0"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "What's up fam"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "¥"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Hello World 2"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 2,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "2160"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "✿"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "2"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Yeah boi"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 3,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "2880"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "♺"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "3"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "my Awesome numbering"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 4,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "3600"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "☃"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "4"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "content": [
+    {
+     "run": {
+      "eff": {},
+      "items": [
+       "Back to level 1"
+      ],
+      "props": null,
+      "style": null
+     }
+    }
+   ],
+   "numbering": {
+    "fmt": "bullet",
+    "level": 1,
+    "pPr": {
+     "ind": {
+      "hanging": "360",
+      "left": "1440"
+     }
+    },
+    "rPr": null,
+    "start": "1",
+    "startOverride": "1",
+    "text": "¥"
+   },
+   "props": {
+    "numPr": {
+     "_": {
+      "ilvl": {
+       "val": "1"
+      },
+      "numId": {
+       "val": "3"
+      }
+     }
+    },
+    "pStyle": {
+     "val": "ListParagraph"
+    }
+   },
+   "style": "ListParagraph",
+   "t": "p"
+  },
+  {
+   "props": {
+    "docGrid": {
+     "linePitch": "360"
+    },
+    "footerReference": {
+     "id": "rId7",
+     "type": "default"
+    },
+    "headerReference": {
+     "id": "rId6",
+     "type": "default"
+    },
+    "pgMar": {
+     "bottom": "1440",
+     "footer": "708",
+     "gutter": "0",
+     "header": "708",
+     "left": "1440",
+     "right": "1440",
+     "top": "1440"
+    },
+    "pgNumType": true,
+    "pgSz": {
+     "h": "16838",
+     "orient": "portrait",
+     "w": "11906"
+    }
+   },
+   "t": "sectPr"
+  }
+ ],
+ "core": {
+  "author": "Un-named",
+  "category": "",
+  "comments": "",
+  "content_status": "",
+  "keywords": "",
+  "language": "",
+  "last_modified_by": "Un-named",
+  "revision": 1,
+  "subject": "",
+  "title": ""
+ },
+ "endnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "endnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "EndnoteReference"
+         }
+        },
+        "style": "EndnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "footnotes": {
+  "-1": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "separator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "separator"
+  },
+  "0": {
+   "content": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {
+         "vertAlign": "superscript"
+        },
+        "items": [
+         {
+          "other": "footnoteRef"
+         }
+        ],
+        "props": {
+         "rStyle": {
+          "val": "FootnoteReference"
+         }
+        },
+        "style": "FootnoteReference"
+       }
+      },
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         {
+          "other": "continuationSeparator"
+         }
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "props": {
+      "spacing": {
+       "after": "0",
+       "line": "240",
+       "lineRule": "auto"
+      }
+     },
+     "style": null,
+     "t": "p"
+    }
+   ],
+   "type": "continuationSeparator"
+  }
+ },
+ "pyd_paragraph_format": [
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  },
+  {
+   "first_line_indent": null,
+   "left_indent": null,
+   "line_spacing": null,
+   "right_indent": null,
+   "space_after": null,
+   "space_before": null
+  }
+ ],
+ "sections": [
+  {
+   "different_first_page": false,
+   "even_footer": "linked",
+   "even_header": "linked",
+   "first_footer": "linked",
+   "first_header": "linked",
+   "footer": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Hey you"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "upperRoman",
+      "level": 0,
+      "pPr": {
+       "ind": {
+        "hanging": "259",
+        "left": "720"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "%1"
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "0"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "ListParagraph"
+      }
+     },
+     "style": "ListParagraph",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "What's up fam"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "decimal",
+      "level": 1,
+      "pPr": {
+       "ind": {
+        "hanging": "259",
+        "left": "1440"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "%2."
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "1"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "ListParagraph"
+      }
+     },
+     "style": "ListParagraph",
+     "t": "p"
+    }
+   ],
+   "header": [
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "Hey you"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "upperRoman",
+      "level": 0,
+      "pPr": {
+       "ind": {
+        "hanging": "259",
+        "left": "720"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "%1"
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "0"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "ListParagraph"
+      }
+     },
+     "style": "ListParagraph",
+     "t": "p"
+    },
+    {
+     "content": [
+      {
+       "run": {
+        "eff": {},
+        "items": [
+         "What's up fam"
+        ],
+        "props": null,
+        "style": null
+       }
+      }
+     ],
+     "numbering": {
+      "fmt": "decimal",
+      "level": 1,
+      "pPr": {
+       "ind": {
+        "hanging": "259",
+        "left": "1440"
+       }
+      },
+      "rPr": null,
+      "start": "1",
+      "startOverride": "1",
+      "text": "%2."
+     },
+     "props": {
+      "numPr": {
+       "_": {
+        "ilvl": {
+         "val": "1"
+        },
+        "numId": {
+         "val": "2"
+        }
+       }
+      },
+      "pStyle": {
+       "val": "ListParagraph"
+      }
+     },
+     "style": "ListParagraph",
+     "t": "p"
+    }
+   ],
+   "margins": {
+    "bottom_margin": 1440,
+    "footer_distance": 708,
+    "gutter": 0,
+    "header_distance": 708,
+    "left_margin": 1440,
+    "right_margin": 1440,
+    "top_margin": 1440
+   },
+   "orientation": "PORTRAIT (0)",
+   "page_h": 16838,
+   "page_w": 11906,
+   "start": "NEW_PAGE (2)"
+  }
+ ],
+ "styles_used": {
+  "EndnoteReference": {
+   "name": "endnote reference",
+   "type": "character"
+  },
+  "FootnoteReference": {
+   "name": "footnote reference",
+   "type": "character"
+  },
+  "Heading1": {
+   "name": "heading 1",
+   "type": "paragraph"
+  },
+  "ListParagraph": {
+   "name": "List Paragraph",
+   "type": "paragraph"
+  }
+ }
+}
