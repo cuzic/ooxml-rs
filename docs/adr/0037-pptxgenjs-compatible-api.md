@@ -2177,6 +2177,13 @@ those modules failed as "setup refused". Sources are PptxGenJS v4.0.1 (`src/…`
   (`src/gen-tables.ts:275,293`; 457,200 EMU each for `x: 0.5`); ours refuses that call with
   `UNSUPPORTED_OPTION` (`autoPage`) before recording. An explicit `w`, `colW`, the default layout and
   `defineLayout` layouts are unchanged.
+- **Exception to the one-EMU-per-column refusal** (M1 unit 11, "the facade rejects … a resolved frame
+  width below one EMU per column"): the named-layout case above now records a 0 EMU frame, since the
+  plan application no longer passes the frame to `add_table`. Two inputs for which upstream writes the
+  same shape (a 0 EMU frame over 914,400 EMU columns, `src/gen-xml.ts:180,203-207`) are still refused
+  with `INVALID_VALUE` (`w`): `w: 0` on a layout assigned by name (`src/gen-objects.ts:899-904` treats a
+  falsy `w` as omitted), and omitted `w` and `colW` on a `defineLayout` layout at most 1 inch wide
+  (`Math.floor` of the width less the margins is 0). Follow-up: accept both as upstream does.
 - **Cases**: `case_table_width_named` (LAYOUT_WIDE, the setup's) and `case_table_width_defined`
   (`defineLayout`) compare both behaviours with upstream; both pass. Result: M1 10 of 10, all slides
   29 of 81; M1 cases compared 345 of 356, expected refusals 489 of 489.
